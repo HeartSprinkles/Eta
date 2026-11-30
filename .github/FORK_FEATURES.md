@@ -4,11 +4,11 @@
 
 | 功能 | 独立实现 / 最小接入 | 回归验证 |
 | --- | --- | --- |
-| 当前选中的供应商置顶，其余已配置 API Key 或可用 OAuth 账号的供应商紧随其后；组内顺序稳定、排序不改选中项 | `ui/screens/providers/ProviderListOrdering.kt`、`ConfiguredProviderUiState.kt`；`ModelProviderListScreen.kt` 仅接入状态与排序 | `ProviderListOrderingTest`：选中项置顶、选中项缺失时等价于仅按凭据分区、IO 凭据读取、恢复页面时刷新、取消传播、不把令牌放进 UI 状态 |
-| 用量总数以 K/M/B 紧凑显示、明细保持精确 | `ui/components/chat/TokenAmountFormat.kt`；统计卡片仅替换顶部标题/格式化调用 | `TokenAmountFormatTest`：阈值、四舍五入进位、负数、区域、Int 上限与精确明细 |
+| 选中的供应商置顶，其余已配置 API Key 或有可用 OAuth 账号的供应商优先，组内顺序及当前选择不变；OAuth 凭据本地写入或删除成功后，以修订信号触发列表重读本地状态，不为此联网 | `ui/screens/providers/ProviderListOrdering.kt`、`ConfiguredProviderUiState.kt`；`agent/auth/ProviderCredentialSessions.kt` 发出进程内修订信号 | `ProviderListOrderingTest` 仅检查排序与配置判定；`ProviderCredentialSessionsTest`、`ConfiguredProviderUiStateTest` 分别检查修订信号和列表状态更新 |
+| 用量标题采用 K/M/B 缩写时，明细另列「精确合计」；统计仍只按已加载的数据计算 | `ui/components/chat/TokenAmountFormat.kt`、`ChatStatsPopover.kt` | `TokenAmountFormatTest`、`ExactTokenTotalDetailTest`：缩写阈值、进位与本地化精确合计 |
 | 正式 / Debug 安装身份均独立于上游，三者可共存安装 | `core/ForkPackageIdentity.kt`、`gradle/fork-debug.gradle`；清单权限、authority 与安装包标识同步；自身画布路由与 ColorOS 后台设置使用实际包名 | `ForkComponentIdentityTest`、`AssistantBindingTest`、`CanvasRoutingPolicyTest`、`EntrySurfaceGuardTest`；实际 Debug / Release APK 权限、authority、组件类名验证 |
-| 后台命令完成通知提供「继续处理」按钮，回到原会话并按普通发送流程续跑 | `agent/terminal/TerminalJobWakePrompt.kt`、`BackgroundCommandNotification.kt`、`ui/MainActivityLaunchRequests.kt`、`ui/app/AgentAppRoot.kt`；任务记录新增 `wakeConversationKey`，仅 App 内会话记录 | `TerminalJobWakePromptTest`：指令内容、状态措辞、日志尾部截断、缺失日志；只在用户点按时续跑，不在后台自动发起模型调用 |
-| tok/s 按 vLLM 口径 `(n−1)/(总耗时−TTFT)` 计算；解码区间短于 100ms 或不足整轮 1% 视为缓冲式返回，改显示带 `≈` 前缀的端到端吞吐 | `ui/model/TokenSpeed.kt`；`AgentLoop` 只记录解码区间与输出 token，`ChatStatsPopover` 的消息级与会话级读数共用同一函数 | `TokenSpeedTest`：真流式、真机缓冲行、100ms 与 1% 边界、单 token、缺 TTFT、TTFT 越界、缺 token/耗时 |
+| 只有用户点按完成通知的「继续处理」，才按明确的 `job_id` 向原会话提交纯文本；不消费草稿或附件，不自动读取或附带日志。确认未受理时可再点按，投递结果不明时不盲目重发 | `agent/terminal/TerminalJobWakePrompt.kt`、`BackgroundCommandNotification.kt`；`ui/state/AgentAppState.kt` 负责独立提交 | `TerminalJobWakePromptTest`、`MainActivityLaunchRequestsTest`、`AgentAppStateTerminalJobWakeTest`：任务与会话绑定、草稿隔离、重试与去重 |
+| tok/s 按请求配对输出 token 与客户端内容到达时间，不是服务端解码速度；混合口径或缺少可靠到达窗口时，以配对的端到端吞吐显示 `≈`，无可靠配对则不显示 | `agent/model/ModelRequestTiming.kt`、`TurnMetricsAccumulator.kt`；`ui/model/TokenSpeed.kt` | `ModelRequestTimingTest`、`TokenSpeedTest`：到达窗口、混合请求与缺失数据的降级 |
 
 Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；对应测试在 `app/src/test/kotlin/io/github/mangi/eta/`。
 
@@ -22,9 +22,10 @@ Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；�
 - 清单中的相对实现类由 AGP 以原 namespace 解析；CI 从实际 APK 检查所有本应用组件及语音 XML 的完整类名、包名派生 authority 和签名权限。固定 action / extra / IPC 方法名属于稳定协议，不随安装包名替换。
 - 改包名会创建独立应用，不自动继承旧包的数据、权限、默认助理或 LSPosed 启用状态。请先用应用已有备份 / 导出能力保留所需数据，再在新安装中导入和重新授权；本改动不自动安装、卸载或迁移设备数据。
 - 可共存安装不意味着可同时激活多个 LSPosed 模块；系统入口与无障碍保护的多模块运行未在本次迁移中验证。
-- fork 应用版本独立于上游和维护协议：本次准备 `versionName = 4.1.0`、`versionCode = 2026113001`。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.1.0.apk`。
+- fork 应用版本独立于上游和维护协议：本次准备 `versionName = 4.1.1`、`versionCode = 2026113002`。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.1.1.apk`。
 
 ## 更新检查与签名发布
 
-- 更新源由 `.github/fork-maintenance.json` 的 `origin` 在构建时写入 `BuildConfig.FORK_LATEST_RELEASE_URL`，当前为 `https://api.github.com/repos/HeartSprinkles/Eta/releases/latest`。应用不回退到上游更新源；草稿不出现在该接口，返回 HTTP 404 时提示无可用更新，其他 HTTP、网络或响应错误仍提示检查失败。`AppUpdateCheckerTest` 覆盖配置地址、404、其他错误及版本后缀比较。
+- 更新入口按构建类型区分：Debug 打开 [fork Releases](https://github.com/HeartSprinkles/Eta/releases)，不做应用内检查；Release 将已安装版本与本 fork 最新公开正式版比较。页面和 API 地址均由 `.github/fork-maintenance.json` 的 `origin` 派生，不回退到上游。
+- Release 检查不包含草稿；HTTP 404 提示无可用更新，其他 HTTP、网络或响应错误仍提示检查失败。版本比较忽略两端合法的构建元数据（`+…`），按 SemVer 区分预发布与正式版。`AppUpdateCheckerTest` 检查构建类型路由、配置地址、响应及版本比较。
 - 标签工作流在上传前用 `apksigner` 验证签名，再通过 `verify_apk.py io.github.mangi.etafork release --apk <签名 APK>` 对同一个文件校验实际包名、组件、签名权限和 authority；元数据或无签名 CI 夹具不能代替这一步。通过相关检查后仅创建草稿，正式发布由维护者手动执行。参见 [Fork 发版流程](UPSTREAM_SYNC.md#fork-发版)。

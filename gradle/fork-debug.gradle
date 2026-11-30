@@ -19,8 +19,8 @@ extensions.getByName('androidComponents').finalizeDsl { android ->
     // Do not change namespace, implementation classes, or protocol strings.
     android.defaultConfig.applicationId = 'io.github.mangi.etafork'
     // Fork release version; keep the date-based versionCode increasing for upgrades.
-    android.defaultConfig.versionName = '4.1.0'
-    android.defaultConfig.versionCode = 2026113001
+    android.defaultConfig.versionName = '4.1.1'
+    android.defaultConfig.versionCode = 2026113002
     // An explicitly empty property is reserved for CI's production-identity Debug fixture.
     android.buildTypes.getByName('debug').applicationIdSuffix = forkDebugSuffix
 }
