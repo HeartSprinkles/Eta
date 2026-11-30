@@ -59,6 +59,7 @@ import io.github.mangi.eta.agent.runtime.archive.AgentRuntimeResultStore
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeImageTransfer
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire.isTerminalJobWake
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentWireText
 
@@ -381,6 +382,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     false,
                     "",
                     AppStrings.get(R.string.runtime_err_service_stopped, "Agent Runtime 服务已停止"),
+                    notAdmitted = request.isTerminalJobWake(),
                 ),
             )
             return null
@@ -442,6 +444,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 sendResultTo(replyTo, AgentRuntimeWire.RunResult(
                     request.runId, false, "", admission.message,
                     operation = request.operation, rewriteTargetMessageId = request.rewriteTargetMessageId,
+                    notAdmitted = request.isTerminalJobWake(),
                 ))
                 return null
             }
@@ -463,8 +466,18 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         R.string.runtime_err_fgs_start_failed,
                         "无法启动后台执行服务，请返回 Eta 后重试",
                     ),
+                    notAdmitted = request.isTerminalJobWake(),
                 )
                 return null
+            }
+        }
+        if (request.isTerminalJobWake()) {
+            runCatching {
+                replyTo?.send(Message.obtain(null, AgentRuntimeWire.MSG_WAKE_ADMITTED).apply {
+                    data = AgentRuntimeWire.ackBundle(request.runId)
+                })
+            }.onFailure { failure ->
+                AndroidAgentLogger.warn("Terminal wake admission acknowledgement failed: type=${failure.safeLogType()}")
             }
         }
         admission.replacedRuns.forEach { cancelRun(it.runId) }
@@ -480,14 +493,19 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         return run
     }
 
-    private fun failBeforeExecution(run: RuntimeRunRegistry.Run, message: String) {
+    private fun failBeforeExecution(run: RuntimeRunRegistry.Run, message: String) =
+        failBeforeExecution(run, message, notAdmitted = false)
+
+    private fun failBeforeExecution(run: RuntimeRunRegistry.Run, message: String, notAdmitted: Boolean) {
         run.releaseIncoming()
         val result = AgentRuntimeWire.RunResult(
             run.runId, false, "", message,
             operation = run.request.operation, rewriteTargetMessageId = run.request.rewriteTargetMessageId,
+            notAdmitted = notAdmitted,
         )
         dispatchResultIo {
             run.session.complete(result) {
+                if (notAdmitted) return@complete
                 runCatching { persistRunArtifacts(run.snapshotRequest(), result, emptyList()) }
                     .onFailure { throwable ->
                         AndroidAgentLogger.error("Agent runtime preparation result persistence failed: type=${throwable.safeLogType()}")

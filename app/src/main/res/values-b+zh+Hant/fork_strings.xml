@@ -5,4 +5,15 @@
     <string name="execution_bg_cmd_continue">繼續處理</string>
     <string name="ui_update_no_release">目前沒有可用更新</string>
     <string name="ui_about_view_independent_release">查看正式版（獨立安裝）</string>
+    <string name="execution_bg_cmd_wake_prompt">背景工作已結束（job_id=%1$s，status=%2$s%3$s）。\n請繼續原本的工作；如需查看輸出，請用 terminal_job 的 read 操作讀取此工作 ID。</string>
+    <string name="execution_bg_cmd_wake_queued">%1$s：已在原對話中排隊。</string>
+    <string name="execution_bg_cmd_wake_submitted">%1$s：已提交至原對話。</string>
+    <string name="execution_bg_cmd_wake_duplicate">%1$s：已提交過。</string>
+    <string name="execution_bg_cmd_wake_unavailable">%1$s：工作或原對話已無法使用。</string>
+    <string name="execution_bg_cmd_wake_retry">%1$s：暫時無法繼續，請稍後再點通知中的「繼續處理」。</string>
+    <string name="execution_bg_cmd_wake_unknown">%1$s：目前無法確認是否已提交。請查看原對話；狀態不明時 Eta 不會重送。</string>
+    <string name="execution_bg_cmd_wake_stay">%1$s：為保留目前內容，未切換頁面。</string>
+    <string name="execution_bg_cmd_wake_view">查看原對話</string>
+    <string name="execution_bg_cmd_wake_preview">近期訊息 · 唯讀</string>
+    <string name="execution_bg_cmd_wake_preview_empty">沒有可預覽的文字訊息。</string>
 </resources>

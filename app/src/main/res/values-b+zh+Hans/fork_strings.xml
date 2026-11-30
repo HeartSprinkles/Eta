@@ -5,4 +5,15 @@
     <string name="execution_bg_cmd_continue">继续处理</string>
     <string name="ui_update_no_release">暂无可用更新</string>
     <string name="ui_about_view_independent_release">查看正式版（独立安装）</string>
+    <string name="execution_bg_cmd_wake_prompt">后台任务已结束（job_id=%1$s，status=%2$s%3$s）。\n请继续原任务；如需查看输出，请用 terminal_job 的 read 操作读取此任务 ID。</string>
+    <string name="execution_bg_cmd_wake_queued">%1$s：已在原会话中排队。</string>
+    <string name="execution_bg_cmd_wake_submitted">%1$s：已提交到原会话。</string>
+    <string name="execution_bg_cmd_wake_duplicate">%1$s：已提交过。</string>
+    <string name="execution_bg_cmd_wake_unavailable">%1$s：任务或原会话已不可用。</string>
+    <string name="execution_bg_cmd_wake_retry">%1$s：暂时无法继续，请稍后重新点通知的「继续处理」。</string>
+    <string name="execution_bg_cmd_wake_unknown">%1$s：暂无法确认是否已提交。请查看原会话，Eta 不会在状态不明时重发。</string>
+    <string name="execution_bg_cmd_wake_stay">%1$s：为保留当前内容，未切换页面。</string>
+    <string name="execution_bg_cmd_wake_view">查看原会话</string>
+    <string name="execution_bg_cmd_wake_preview">近期消息 · 只读</string>
+    <string name="execution_bg_cmd_wake_preview_empty">没有可预览的文本消息。</string>
 </resources>

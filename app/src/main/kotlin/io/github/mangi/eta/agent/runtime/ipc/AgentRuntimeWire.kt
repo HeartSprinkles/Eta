@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
+import io.github.mangi.eta.agent.terminal.TerminalJobWake
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 import io.github.mangi.eta.agent.runtime.archive.AgentLegacyConversationProjection
@@ -105,6 +106,9 @@ internal object AgentRuntimeWire {
 
     /** service -> client：返回 steering 是否已被当前活跃 run 接纳及分配的补充序号。 */
     const val MSG_STEER_RESPONSE = 19
+
+    /** Wake only: admission is definitive; MSG_REQUEST_INGESTED also fires on rejection. */
+    const val MSG_WAKE_ADMITTED = 20
 
     private val MODULE_PACKAGE = ForkPackageIdentity.packageName
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
@@ -259,6 +263,9 @@ internal object AgentRuntimeWire {
         }
     }
 
+    fun RunRequest.isTerminalJobWake(): Boolean =
+        handoff?.source == AGENT_UI_HANDOFF_SOURCE && runId.startsWith(TerminalJobWake.RUN_ID_PREFIX)
+
     @Serializable
     data class RunResult(
         val runId: String,
@@ -271,6 +278,7 @@ internal object AgentRuntimeWire {
         val contextSnapshotRef: String = "",
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
+        val notAdmitted: Boolean = false,
     )
 
     data class EntryHandoff(
@@ -604,6 +612,7 @@ internal object AgentRuntimeWire {
             ),
         )
         putString(KEY_ERROR, error?.boundedText(MAX_DRAIN_CONTENT_CHARS))
+        if (notAdmitted) putBoolean("not_admitted", true)
         putString(
             KEY_TRANSCRIPT_JSON,
             if (compactForDrain) {
@@ -624,6 +633,7 @@ internal object AgentRuntimeWire {
             ok = bundle.getBoolean(KEY_OK),
             content = bundle.getString(KEY_CONTENT).orEmpty(),
             error = bundle.getString(KEY_ERROR),
+            notAdmitted = bundle.getBoolean("not_admitted"),
             reasoningContent = bundle.getString(KEY_REASONING_CONTENT).orEmpty(),
             transcript = AgentConversationCodec.decodeTranscript(bundle.getString(KEY_TRANSCRIPT_JSON)),
         )

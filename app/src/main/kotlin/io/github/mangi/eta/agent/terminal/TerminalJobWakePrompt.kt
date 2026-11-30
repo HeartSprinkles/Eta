@@ -1,70 +1,54 @@
 package io.github.mangi.eta.agent.terminal
 
 import android.content.Context
-import java.io.File
-import java.io.RandomAccessFile
-import org.json.JSONArray
+import io.github.mangi.eta.R
+import java.security.MessageDigest
 
-/**
- * 把已完成的后台命令整理成一条可发送的续跑指令。
- *
- * 只读取任务记录与日志尾部，不改动任务状态；真正的续跑由 App 内会话按普通发送流程完成。
- */
+/** Only the metadata needed for a text-only submission leaves the terminal task store. */
+internal data class TerminalJobWake(
+    val jobId: String,
+    val conversationId: String,
+    val startedAt: Long,
+    val prompt: String,
+) {
+    val runId: String get() = "$RUN_ID_PREFIX$jobId-$startedAt"
+    val messageId: String get() = "user-$runId"
+
+    companion object {
+        const val RUN_ID_PREFIX = "run-job-wake-"
+    }
+}
+
+/** InFlight means an attempt may have reached Runtime, not that it is currently active. */
+internal enum class TerminalJobWakeDispatch { Ready, InFlight, Accepted }
+
 internal object TerminalJobWakePrompt {
-    private const val MAX_LOG_TAIL_CHARS = 1_200
+    // MainActivity is exported. Extras with IDs alone do not authorize model calls.
+    // Derive a notification-only capability without putting the process ownership token in the Intent.
+    fun authorization(task: DetachedTask): String = MessageDigest.getInstance("SHA-256")
+        .digest("eta:job-wake:${task.id}:${task.startedAt}:${task.token}".toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
 
-    fun build(task: DetachedTask, logTail: String): String {
-        val status = when (task.commandStatus) {
-            "completed" -> "已完成"
-            "timed_out" -> "已超时"
-            "stopped" -> "已被停止"
-            "interrupted" -> "被中断"
-            else -> "失败"
-        }
-        val header = buildString {
-            append("[后台任务完成] ")
-            append(task.description.ifBlank { task.command })
-            append("（job_id=").append(task.id).append("，").append(status)
-            task.exitCode?.let { append("，exit=").append(it) }
-            append("，日志=").append(task.logPath).append("）")
-        }
-        val tail = logTail.trim()
-        val body = if (tail.isEmpty()) "日志为空。" else "日志末尾：\n```\n$tail\n```"
-        return buildString {
-            append(header).append('\n')
-            append("请先读取上面的日志确认结果，然后继续完成原任务；如果失败，说明原因并给出下一步。\n")
-            append(body)
-        }
+    fun load(context: Context, jobId: String, conversationId: String, authorization: String): TerminalJobWake? {
+        val task = TerminalRuntime.backgroundJobs(context).findWakeTask(jobId) ?: return null
+        return fromTask(context, task, conversationId, authorization)
     }
 
-    /** 只取日志尾部，避免把长日志整段塞进上下文。 */
-    fun tail(logFile: File, maxChars: Int = MAX_LOG_TAIL_CHARS): String {
-        if (!logFile.isFile) return ""
-        return runCatching {
-            val length = logFile.length()
-            if (length <= 0L) return@runCatching ""
-            val start = (length - maxChars.toLong() * 4L).coerceAtLeast(0L)
-            RandomAccessFile(logFile, "r").use { file ->
-                file.seek(start)
-                val bytes = ByteArray((length - start).toInt())
-                file.readFully(bytes)
-                String(bytes, Charsets.UTF_8).takeLast(maxChars)
-            }
-        }.getOrElse { "" }
+    fun fromTask(context: Context, task: DetachedTask, conversationId: String, proof: String): TerminalJobWake? {
+        val target = task.wakeConversationKey ?: return null
+        if (!task.commandTask || task.completedAt == null || target != conversationId ||
+            !MessageDigest.isEqual(authorization(task).toByteArray(), proof.toByteArray())
+        ) return null
+        return TerminalJobWake(task.id, target, task.startedAt, build(context, task))
     }
 
-    fun findTask(context: Context, jobId: String): DetachedTask? = runCatching {
-        val records = DetachedTaskSupervisor.defaultRecordsFile(context)
-        if (!records.isFile) return@runCatching null
-        val array = JSONArray(records.readText())
-        (0 until array.length())
-            .map { index -> array.getJSONObject(index).toDetachedTask() }
-            .firstOrNull { task -> task.commandTask && task.id == jobId }
-    }.getOrNull()
-
-    fun load(context: Context, jobId: String): String? {
-        val task = findTask(context, jobId) ?: return null
-        if (task.completedAt == null) return null
-        return build(task, tail(File(task.logPath)))
+    fun build(context: Context, task: DetachedTask): String {
+        val status = when (val value = task.commandStatus) {
+            "completed", "timed_out", "stopped", "interrupted" -> value
+            else -> "failed"
+        }
+        val exit = task.exitCode?.let { ", exit_code=$it" }.orEmpty()
+        // Do not read the log here. terminal_job.read uses the task owner's shell and maps Linux log paths to the host.
+        return context.getString(R.string.execution_bg_cmd_wake_prompt, task.id, status, exit)
     }
 }

@@ -1,91 +1,142 @@
 package io.github.mangi.eta.agent.terminal
 
+import android.app.Application
+import io.github.mangi.eta.core.AndroidAgentLogger
 import java.io.File
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class, qualifiers = "en-rUS")
 class TerminalJobWakePromptTest {
-    private fun task(
-        id: String = "job_abcd1234",
-        description: String = "后台构建",
-        exitCode: Int? = 0,
-        completedAt: Long? = 1_000L,
-        endReason: String? = null,
-        logPath: String = "/data/local/tmp/eta/daemon/$id.log",
-        wakeConversationKey: String? = "conv-1",
-    ): DetachedTask = DetachedTask(
-        id = id,
-        pid = 42L,
-        token = "token",
-        command = "sleep 1",
-        cwd = "/workspace",
-        identity = "root",
-        environment = TerminalEnvironment.ANDROID,
-        logPath = logPath,
-        startedAt = 0L,
-        commandTask = true,
-        description = description,
-        completedAt = completedAt,
-        exitCode = exitCode,
-        endReason = endReason,
-        wakeConversationKey = wakeConversationKey,
-    )
+    private val context get() = RuntimeEnvironment.getApplication()
 
     @Test
-    fun `续跑指令包含任务标识、退出码与日志路径`() {
-        val prompt = TerminalJobWakePrompt.build(task(), "构建成功")
+    fun `only task ID, status, exit code and instructions for an explicit read are included`() {
+        val task = completedWakeJob("job_abcd1234")
+        val prompt = TerminalJobWakePrompt.build(context, task)
 
-        assertTrue(prompt.contains("job_abcd1234"))
-        assertTrue(prompt.contains("后台构建"))
-        assertTrue(prompt.contains("exit=0"))
-        assertTrue(prompt.contains("/data/local/tmp/eta/daemon/job_abcd1234.log"))
-        assertTrue(prompt.contains("构建成功"))
-        assertTrue(prompt.startsWith("[后台任务完成]"))
+        assertTrue(prompt.contains("job_id=job_abcd1234"))
+        assertTrue(prompt.contains("status=completed"))
+        assertTrue(prompt.contains("exit_code=0"))
+        assertTrue(prompt.contains("terminal_job"))
+        assertTrue(prompt.contains("action=read"))
+        listOf(task.description, task.command, task.cwd, task.token, task.logPath, task.wakeConversationKey!!).forEach {
+            assertFalse(prompt.contains(it))
+        }
+        assertFalse(TerminalJobWakePrompt.build(context, task.copy(description = "")).contains(task.command))
     }
 
     @Test
-    fun `空日志只说明日志为空`() {
-        val prompt = TerminalJobWakePrompt.build(task(), "   \n ")
+    fun `Android log content is not read into the wake message even when readable`() {
+        val log = File(context.cacheDir, "local-sensitive.log").apply { writeText("secret log output") }
+        val task = completedWakeJob("job_abcd1234").copy(logPath = log.path)
+        writeTasks(task)
+        val wake = requireNotNull(TerminalJobWakePrompt.load(context, task.id, "conv-1", TerminalJobWakePrompt.authorization(task)))
 
-        assertTrue(prompt.contains("日志为空。"))
-        assertFalse(prompt.contains("```"))
+        assertFalse(wake.prompt.contains("secret log output"))
+        assertFalse(wake.prompt.contains(log.path))
+        assertFalse(wake.prompt.contains("```"))
     }
 
     @Test
-    fun `失败任务在指令里标记为失败`() {
-        val prompt = TerminalJobWakePrompt.build(task(exitCode = 2), "error")
+    fun `failed job retains its numeric exit status`() {
+        val prompt = TerminalJobWakePrompt.build(context, completedWakeJob("job_abcd1234").copy(exitCode = 2))
 
-        assertTrue(prompt.contains("失败"))
-        assertTrue(prompt.contains("exit=2"))
+        assertTrue(prompt.contains("status=failed"))
+        assertTrue(prompt.contains("exit_code=2"))
     }
 
     @Test
-    fun `超时与停止使用各自的措辞`() {
-        assertTrue(TerminalJobWakePrompt.build(task(exitCode = null, endReason = "timed_out"), "").contains("已超时"))
-        assertTrue(TerminalJobWakePrompt.build(task(exitCode = null, endReason = "stopped"), "").contains("已被停止"))
-        assertTrue(TerminalJobWakePrompt.build(task(exitCode = null, endReason = "interrupted"), "").contains("被中断"))
-    }
-
-    @Test
-    fun `日志尾部只保留最后若干字符`() {
-        val file = File.createTempFile("eta-job-log", ".txt")
-        try {
-            file.writeText("a".repeat(5_000) + "TAIL")
-            val tail = TerminalJobWakePrompt.tail(file, maxChars = 16)
-
-            assertEquals(16, tail.length)
-            assertTrue(tail.endsWith("TAIL"))
-        } finally {
-            file.delete()
+    fun `timed out, stopped and interrupted are distinct and do not fabricate an exit code`() {
+        listOf("timed_out", "stopped", "interrupted").forEach { reason ->
+            val task = completedWakeJob("job_abcd1234").copy(exitCode = null, endReason = reason)
+            val prompt = TerminalJobWakePrompt.build(context, task)
+            assertTrue(prompt.contains("status=$reason"))
+            assertFalse(prompt.contains("exit_code="))
         }
     }
 
     @Test
-    fun `日志文件缺失时返回空字符串`() {
-        val missing = File("/data/local/tmp/eta/definitely-missing-${System.nanoTime()}.log")
+    fun `Linux continuation exposes neither guest nor host log paths and delegates to terminal job read`() {
+        val task = completedWakeJob("job_abcd1234").copy(
+            environment = TerminalEnvironment.DEBIAN,
+            logPath = "/workspace/daemon/guest-sensitive.log",
+            hostWorkspace = "/data/local/tmp/host-sensitive-workspace",
+        )
+        writeTasks(task)
+        val wake = requireNotNull(TerminalJobWakePrompt.load(context, task.id, "conv-1", TerminalJobWakePrompt.authorization(task)))
 
-        assertEquals("", TerminalJobWakePrompt.tail(missing))
+        assertTrue(wake.prompt.contains("terminal_job with action=read"))
+        assertFalse(wake.prompt.contains(task.logPath))
+        assertFalse(wake.prompt.contains(requireNotNull(task.hostWorkspace)))
+        assertFalse(wake.prompt.contains("log is empty"))
+    }
+
+    @Test
+    fun `missing job, wrong conversation, and unapproved or unfinished tasks are rejected`() {
+        val task = completedWakeJob("job_abcd1234")
+        val proof = TerminalJobWakePrompt.authorization(task)
+        writeTasks(task)
+
+        assertNotNull(TerminalJobWakePrompt.load(context, task.id, "conv-1", proof))
+        assertNull(TerminalJobWakePrompt.load(context, "job_ffffffff", "conv-1", proof))
+        assertNull(TerminalJobWakePrompt.load(context, task.id, "other-conv", proof))
+        assertNull(TerminalJobWakePrompt.load(context, task.id, "conv-1", "0".repeat(64)))
+        assertNull(TerminalJobWakePrompt.fromTask(context, task.copy(completedAt = null), "conv-1", proof))
+        assertNull(TerminalJobWakePrompt.fromTask(context, task.copy(commandTask = false), "conv-1", proof))
+        assertNull(TerminalJobWakePrompt.fromTask(context, task.copy(wakeConversationKey = null), "conv-1", proof))
+    }
+
+    @Test
+    fun `persistent receipt only acknowledges the matching task generation and original conversation`() {
+        val a = completedWakeJob("job_abcd1234")
+        val b = completedWakeJob("job_abcd1235", "conv-2")
+        val file = writeTasks(a, b)
+        val supervisor = DetachedTaskSupervisor(AndroidAgentLogger, file)
+        val wake = requireNotNull(TerminalJobWakePrompt.fromTask(context, a, "conv-1", TerminalJobWakePrompt.authorization(a)))
+        assertFalse(supervisor.updateWakeDispatch(wake.copy(conversationId = "conv-2"), TerminalJobWakeDispatch.InFlight))
+        assertFalse(supervisor.updateWakeDispatch(wake.copy(startedAt = a.startedAt + 1), TerminalJobWakeDispatch.InFlight))
+        assertTrue(supervisor.updateWakeDispatch(wake, TerminalJobWakeDispatch.InFlight))
+        val reopened = DetachedTaskSupervisor(AndroidAgentLogger, file)
+        assertEquals(TerminalJobWakeDispatch.InFlight, reopened.wakeDispatch(wake))
+        assertFalse(reopened.updateWakeDispatch(wake, TerminalJobWakeDispatch.InFlight))
+        assertTrue(reopened.updateWakeDispatch(wake, TerminalJobWakeDispatch.Ready))
+        assertTrue(reopened.updateWakeDispatch(wake, TerminalJobWakeDispatch.InFlight))
+        assertTrue(reopened.updateWakeDispatch(wake, TerminalJobWakeDispatch.Accepted))
+        assertFalse(reopened.updateWakeDispatch(wake, TerminalJobWakeDispatch.Ready))
+        assertEquals(TerminalJobWakeDispatch.Accepted, supervisor.wakeDispatch(wake))
+        assertEquals(TerminalJobWakeDispatch.Ready, reopened.findTask(b.id, strict = true)?.wakeDispatch)
+    }
+
+    private fun writeTasks(vararg tasks: DetachedTask): File = DetachedTaskSupervisor.defaultRecordsFile(context).apply {
+        writeText(JSONArray(tasks.map { it.toRecordJson() }).toString())
     }
 }
+
+internal fun completedWakeJob(id: String, conversationId: String = "conv-1"): DetachedTask = DetachedTask(
+    id = id,
+    pid = 42L,
+    token = "owner-token-$id",
+    command = "echo sensitive-command",
+    cwd = "/private-working-dir",
+    identity = "root",
+    environment = TerminalEnvironment.ANDROID,
+    logPath = "/data/local/tmp/eta/daemon/$id.log",
+    startedAt = 1L,
+    commandTask = true,
+    description = "sensitive description",
+    completedAt = 1_000L,
+    exitCode = 0,
+    completionNotified = true,
+    wakeConversationKey = conversationId,
+)
