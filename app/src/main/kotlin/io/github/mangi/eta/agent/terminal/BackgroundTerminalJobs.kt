@@ -60,6 +60,14 @@ internal class BackgroundTerminalJobs(
         return base("list").put("tasks", JSONArray(tasks.map { taskJson(it.task) })).toString()
     }
 
+    // Unlike list/read, inspecting a clicked task must neither refresh processes nor read its log.
+    fun findWakeTask(id: String): DetachedTask? = supervisor.findTask(id, strict = true)
+
+    fun wakeDispatch(wake: TerminalJobWake): TerminalJobWakeDispatch? = supervisor.wakeDispatch(wake)
+
+    fun updateWakeDispatch(wake: TerminalJobWake, next: TerminalJobWakeDispatch): Boolean =
+        supervisor.updateWakeDispatch(wake, next)
+
     fun read(id: String, maxBytes: Int = 16_000): String {
         refresh()
         val task = supervisor.findTask(id)?.takeIf { it.commandTask }

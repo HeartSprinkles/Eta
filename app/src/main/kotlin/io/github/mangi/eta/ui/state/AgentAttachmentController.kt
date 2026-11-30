@@ -19,6 +19,7 @@ import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,6 +39,13 @@ internal class AgentAttachmentController(
 ) {
 
     private var ownerVersion = 0L
+    private val pendingAttachments = AtomicInteger()
+    val isAttaching: Boolean get() = pendingAttachments.get() != 0
+
+    private fun launchAttachment(block: suspend CoroutineScope.() -> Unit) {
+        pendingAttachments.incrementAndGet()
+        scope.launch(Dispatchers.IO, block = block).invokeOnCompletion { pendingAttachments.decrementAndGet() }
+    }
 
     /** 切换、新建、删除或修订会话时递增所有权版本，丢弃旧会话的异步附件结果。 */
     fun invalidatePendingOwner() {
@@ -45,7 +53,7 @@ internal class AgentAttachmentController(
     }
 
     fun attachImage(uri: String) {
-        scope.launch(Dispatchers.IO) {
+        launchAttachment {
             try {
                 val staged = AgentImageCodec.stageAttachment(
                     context = appContext,
@@ -62,7 +70,7 @@ internal class AgentAttachmentController(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }
-                        return@launch
+                        return@launchAttachment
                     }
                     AgentImageCodec.StageResult.InvalidImage -> {
                         withContext(Dispatchers.Main) {
@@ -72,7 +80,7 @@ internal class AgentAttachmentController(
                                 Toast.LENGTH_SHORT,
                             ).show()
                         }
-                        return@launch
+                        return@launchAttachment
                     }
                 }
                 val preview = AgentImageCodec.previewFromReference(appContext, image)
@@ -85,7 +93,7 @@ internal class AgentAttachmentController(
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
-                    return@launch
+                    return@launchAttachment
                 }
                 val pending = PendingImageUi(
                     id = "img-${UUID.randomUUID()}",
@@ -193,7 +201,7 @@ internal class AgentAttachmentController(
         }
         if (request.uris.isEmpty()) return
         val capturedVersion = ownerVersion
-        scope.launch(Dispatchers.IO) {
+        launchAttachment {
             val gateway = AgentFileReferenceGateway(appContext, AndroidAgentLogger)
             val resolvedImages = mutableListOf<PendingImageUi>()
             val resolvedFileReferences = mutableListOf<AgentFileReference>()
@@ -326,7 +334,7 @@ internal class AgentAttachmentController(
         resolver: () -> List<AgentFileReferenceGateway.Resolution>,
     ) {
         val capturedVersion = ownerVersion
-        scope.launch(Dispatchers.IO) {
+        launchAttachment {
             val resolutions = resolver()
             val references = resolutions.mapNotNull { resolution ->
                 (resolution as? AgentFileReferenceGateway.Resolution.Success)?.reference

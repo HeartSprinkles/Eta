@@ -27,14 +27,37 @@ data class IncomingShareRequest(
 data class TerminalJobWakeRequest(
     val conversationId: String,
     val jobId: String,
-)
+    internal val authorization: String,
+) {
+    internal companion object {
+        private val jobIdPattern = Regex("job_[0-9a-f]{8}")
+        private val authorizationPattern = Regex("[0-9a-f]{64}")
+
+        fun fromIntent(intent: Intent?): TerminalJobWakeRequest? {
+            if (intent == null || intent.action != MainActivity.ACTION_WAKE_AFTER_JOB) return null
+            return fromFields(
+                intent.getStringExtra(MainActivity.EXTRA_CONVERSATION_ID),
+                intent.getStringExtra(MainActivity.EXTRA_JOB_ID),
+                intent.getStringExtra(MainActivity.EXTRA_JOB_WAKE_PROOF),
+            )
+        }
+
+        fun fromFields(conversationId: String?, jobId: String?, authorization: String?): TerminalJobWakeRequest? {
+            if (conversationId.isNullOrBlank() || conversationId.length > 256 ||
+                jobId == null || !jobIdPattern.matches(jobId) ||
+                authorization == null || !authorizationPattern.matches(authorization)
+            ) return null
+            return TerminalJobWakeRequest(conversationId, jobId, authorization)
+        }
+    }
+}
 
 internal data class MainActivityLaunchRequests(
     val assistantConversationKey: String? = null,
     val conversationId: String? = null,
     val archivedConversation: ArchivedConversationRequest? = null,
     val scheduledTaskId: String? = null,
-    val terminalJobWake: TerminalJobWakeRequest? = null,
+    val terminalJobWakes: List<TerminalJobWakeRequest> = emptyList(),
     val sharedContent: IncomingShareRequest? = null,
     val speechSettings: Boolean = false,
     val terminal: Boolean = false,
@@ -45,13 +68,9 @@ internal data class MainActivityLaunchRequests(
         MainActivity.ACTION_OPEN_CONVERSATION_ID -> copy(
             conversationId = intent.nonBlankExtra(MainActivity.EXTRA_CONVERSATION_ID),
         )
-        MainActivity.ACTION_WAKE_AFTER_JOB -> {
-            val conversationId = intent.nonBlankExtra(MainActivity.EXTRA_CONVERSATION_ID)
-            val jobId = intent.nonBlankExtra(MainActivity.EXTRA_JOB_ID)
-            if (conversationId != null && jobId != null) {
-                copy(terminalJobWake = TerminalJobWakeRequest(conversationId, jobId))
-            } else this
-        }
+        MainActivity.ACTION_WAKE_AFTER_JOB -> TerminalJobWakeRequest.fromIntent(intent)
+            ?.takeUnless { it in terminalJobWakes }
+            ?.let { copy(terminalJobWakes = terminalJobWakes + it) } ?: this
         MainActivity.ACTION_OPEN_SCHEDULED_TASK_DETAIL -> copy(
             scheduledTaskId = intent.nonBlankExtra(MainActivity.EXTRA_SCHEDULED_TASK_ID),
         )
@@ -75,6 +94,9 @@ internal data class MainActivityLaunchRequests(
         else -> this
     }
 
+    fun acknowledgeTerminalJobWake(request: TerminalJobWakeRequest): MainActivityLaunchRequests =
+        copy(terminalJobWakes = terminalJobWakes - request)
+
     fun saveTo(outState: Bundle) {
         outState.putBundle(STATE_KEY, Bundle().apply {
             putString("assistant_conversation_key", assistantConversationKey)
@@ -82,8 +104,10 @@ internal data class MainActivityLaunchRequests(
             putString("archive_source", archivedConversation?.source)
             putString("archive_conversation_key", archivedConversation?.conversationKey)
             putString("scheduled_task_id", scheduledTaskId)
-            putString("wake_conversation_id", terminalJobWake?.conversationId)
-            putString("wake_job_id", terminalJobWake?.jobId)
+            // Retain only routing/authentication fields, never the prepared text or any attachments.
+            putStringArrayList("terminal_job_wakes", ArrayList(terminalJobWakes.flatMap {
+                listOf(it.conversationId, it.jobId, it.authorization)
+            }))
             sharedContent?.let { share ->
                 putStringArrayList("share_uris", ArrayList(share.uris))
                 putString("share_mime_type", share.mimeType)
@@ -116,13 +140,10 @@ internal data class MainActivityLaunchRequests(
                     ArchivedConversationRequest(source, key)
                 } else null,
                 scheduledTaskId = saved.getString("scheduled_task_id"),
-                terminalJobWake = saved.getString("wake_conversation_id")
-                    ?.takeIf(String::isNotBlank)
-                    ?.let { conversationId ->
-                        saved.getString("wake_job_id")
-                            ?.takeIf(String::isNotBlank)
-                            ?.let { jobId -> TerminalJobWakeRequest(conversationId, jobId) }
-                    },
+                terminalJobWakes = saved.getStringArrayList("terminal_job_wakes").orEmpty().chunked(3)
+                    .mapNotNull { fields ->
+                        if (fields.size != 3) null else TerminalJobWakeRequest.fromFields(fields[0], fields[1], fields[2])
+                    }.distinct(),
                 sharedContent = if (shareUris.isNotEmpty() || shareText != null) {
                     IncomingShareRequest(
                         uris = shareUris,

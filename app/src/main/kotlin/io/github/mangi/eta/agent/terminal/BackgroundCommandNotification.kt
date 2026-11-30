@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.MainActivity
 
@@ -42,19 +43,9 @@ internal object BackgroundCommandNotification {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-        val wakeConversationKey = task.wakeConversationKey
-        if (wakeConversationKey != null && task.completedAt != null) {
-            // 续跑需要用户显式点按：不在后台自动发起模型调用。
-            val wake = PendingIntent.getActivity(
-                context,
-                task.id.hashCode(),
-                Intent(context, MainActivity::class.java)
-                    .setAction(MainActivity.ACTION_WAKE_AFTER_JOB)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra(MainActivity.EXTRA_CONVERSATION_ID, wakeConversationKey)
-                    .putExtra(MainActivity.EXTRA_JOB_ID, task.id),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+        continueIntent(context, task)?.let { intent ->
+            // Only this explicit action authorizes a continuation; the notification body still just opens Terminal.
+            val wake = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(
                 Notification.Action.Builder(
                     null,
@@ -65,5 +56,18 @@ internal object BackgroundCommandNotification {
         }
         val notification = builder.build()
         if (manager.areNotificationsEnabled()) manager.notify(task.id, NOTIFICATION_ID, notification)
+    }
+
+    fun continueIntent(context: Context, task: DetachedTask): Intent? {
+        val conversationId = task.wakeConversationKey ?: return null
+        if (!task.commandTask || task.completedAt == null || task.wakeDispatch == TerminalJobWakeDispatch.Accepted) return null
+        return Intent(context, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_WAKE_AFTER_JOB)
+            // PendingIntent identity ignores extras. Give each task its own identity even if hashes collide.
+            .setData(Uri.Builder().scheme("eta-terminal-wake").appendPath(task.id).appendPath(task.startedAt.toString()).build())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_CONVERSATION_ID, conversationId)
+            .putExtra(MainActivity.EXTRA_JOB_ID, task.id)
+            .putExtra(MainActivity.EXTRA_JOB_WAKE_PROOF, TerminalJobWakePrompt.authorization(task))
     }
 }

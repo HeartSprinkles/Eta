@@ -248,6 +248,13 @@ internal object AgentConversationStore {
         val hasEarlierMessages: Boolean,
     )
 
+    suspend fun hasMessage(context: Context, conversationId: String, messageId: String): Boolean =
+        EtaDatabase.get(context.applicationContext).conversationDao().hasMessage(conversationId, messageId)
+
+    suspend fun hasAppliedRun(context: Context, conversationId: String, runId: String): Boolean =
+        runId in EtaDatabase.get(context.applicationContext).conversationDao().conversation(conversationId)
+            ?.appliedRuntimeRunIdsJson?.toStringList().orEmpty()
+
     suspend fun loadConversation(context: Context, conversationId: String): AgentChatHomeUiState? = withContext(Dispatchers.IO) {
         val database = EtaDatabase.get(context.applicationContext)
         database.withTransaction {

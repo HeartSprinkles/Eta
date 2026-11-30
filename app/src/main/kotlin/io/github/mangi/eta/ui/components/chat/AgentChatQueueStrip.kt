@@ -236,7 +236,7 @@ private fun QueuedMessagePreviewText(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .then(if (item.terminalJobWake == null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
@@ -268,7 +268,7 @@ private fun QueuedMessageItemActions(
     onRemove: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!item.immediateInterrupt) {
+        if (!item.immediateInterrupt && (!isStreaming || item.terminalJobWake == null)) {
             IconButton(
                 onClick = onSteer,
                 minWidth = QueueActionSize,

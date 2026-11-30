@@ -207,7 +207,31 @@ internal class DetachedTaskSupervisor(
         )
     }
 
-    fun findTask(id: String): DetachedTask? = synchronized(RECORDS_LOCK) { loadTasksLocked().firstOrNull { it.id == id } }
+    fun findTask(id: String, strict: Boolean = false): DetachedTask? = synchronized(RECORDS_LOCK) {
+        (if (strict) readTasksLocked() else loadTasksLocked()).firstOrNull { it.id == id }
+    }
+
+    fun wakeDispatch(wake: TerminalJobWake): TerminalJobWakeDispatch? = synchronized(RECORDS_LOCK) {
+        readTasksLocked().firstOrNull { it.matchesWake(wake) }?.wakeDispatch
+    }
+
+    fun updateWakeDispatch(wake: TerminalJobWake, next: TerminalJobWakeDispatch): Boolean = synchronized(RECORDS_LOCK) {
+        val tasks = readTasksLocked()
+        val index = tasks.indexOfFirst { it.matchesWake(wake) }
+        if (index < 0) return@synchronized false
+        val task = tasks[index]
+        when (next) {
+            TerminalJobWakeDispatch.InFlight -> if (task.wakeDispatch != TerminalJobWakeDispatch.Ready) return@synchronized false
+            TerminalJobWakeDispatch.Ready -> if (task.wakeDispatch != TerminalJobWakeDispatch.InFlight) return@synchronized false
+            TerminalJobWakeDispatch.Accepted -> if (task.wakeDispatch == next) return@synchronized true
+        }
+        tasks[index] = task.copy(wakeDispatch = next)
+        saveTasksLocked(tasks)
+    }
+
+    private fun DetachedTask.matchesWake(wake: TerminalJobWake): Boolean =
+        id == wake.jobId && startedAt == wake.startedAt && wakeConversationKey == wake.conversationId &&
+            commandTask && completedAt != null
 
     private class CommandProcess(val process: Process, val supervisor: ShellProcessSupervisor) {
         @Volatile var stopReason: String? = null
@@ -558,16 +582,16 @@ internal class DetachedTaskSupervisor(
         }
     }
 
-    private fun loadTasksLocked(): MutableList<DetachedTask> {
+    private fun loadTasksLocked(): MutableList<DetachedTask> = runCatching { readTasksLocked() }.getOrElse {
+        logger.warn("Agent terminal daemon records corrupted, resetting")
+        mutableListOf()
+    }
+
+    private fun readTasksLocked(): MutableList<DetachedTask> {
         if (!recordsFile.exists()) return mutableListOf()
-        return runCatching {
-            val array = JSONArray(recordsFile.readText())
-            (0 until array.length()).mapTo(mutableListOf()) { index ->
-                array.getJSONObject(index).toDetachedTask()
-            }
-        }.getOrElse {
-            logger.warn("Agent terminal daemon records corrupted, resetting")
-            mutableListOf()
+        val array = JSONArray(recordsFile.readText())
+        return (0 until array.length()).mapTo(mutableListOf()) { index ->
+            array.getJSONObject(index).toDetachedTask()
         }
     }
 
