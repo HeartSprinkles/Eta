@@ -44,6 +44,13 @@ class LocaleResourcesTest {
     }
 
     @Test
+    fun chatStatsExactTotalLabelFollowsLocale() {
+        assertEquals("Exact total", localizedString("en-US", R.string.chat_stats_exact_total))
+        assertEquals("精确合计", localizedString("zh-CN", R.string.chat_stats_exact_total))
+        assertEquals("精確合計", localizedString("zh-TW", R.string.chat_stats_exact_total))
+    }
+
+    @Test
     fun supplementalUiResourcesFollowLocaleWhileTechnicalTermsStayEnglish() {
         assertEquals("Current device", localizedString("en-US", R.string.capability_current_device))
         assertEquals("当前设备", localizedString("zh-CN", R.string.capability_current_device))
