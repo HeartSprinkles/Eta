@@ -118,6 +118,8 @@ internal sealed interface ProviderEvent {
         val kind: AssistantBlockKind,
         val index: Int,
         val delta: String,
+        /** Set only for real content from a provider SSE frame; all its deltas share the receipt. */
+        val receivedAtNanos: Long? = null,
     ) : ProviderEvent
 
     data class BlockEnd(

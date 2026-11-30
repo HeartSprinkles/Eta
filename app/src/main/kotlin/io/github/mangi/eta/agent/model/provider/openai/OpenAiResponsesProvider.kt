@@ -52,13 +52,13 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         val config = request.effectiveConfig
         val httpRequest = buildHttpRequest(request)
         runController.throwIfCancelled()
-        onEvent(ProviderEvent.RequestStarted)
         return AuthorizedProviderHttp.execute(
             client = AgentHttpClient.modelClient(request.purpose),
             providerId = config.providerId,
             authMode = config.authMode,
             request = httpRequest,
             controller = runController,
+            onRequestStarted = { onEvent(ProviderEvent.RequestStarted) },
         ) { response ->
             onEvent(ProviderEvent.ResponseHeaders(response.code))
             if (!response.isSuccessful) {
@@ -155,6 +155,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             kind: AssistantBlockKind,
             family: String,
             delta: String,
+            receivedAtNanos: Long?,
         ) {
             if (delta.isEmpty()) return
             val identity = event.contentIdentity(family)
@@ -179,7 +180,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                 }
             }
             block.content.append(delta)
-            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta))
+            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta, receivedAtNanos))
         }
 
         fun finishContentEvent(event: JSONObject, family: String, authoritativeKey: String) {
@@ -222,7 +223,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             }
         }
 
-        readProviderSse(stream, runController) { eventName, data ->
+        readProviderSse(stream, runController) { eventName, data, receivedAtNanos ->
             val payload = data.trim()
             if (payload == "[DONE]") return@readProviderSse true
             sawEvent = true
@@ -238,6 +239,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                             kind = AssistantBlockKind.TEXT,
                             family = RESPONSE_TEXT_FAMILY,
                             delta = delta,
+                            receivedAtNanos = receivedAtNanos.takeIf { event.opt("delta") is String },
                         )
                     }
                 }
@@ -255,6 +257,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                                 RESPONSE_REASONING_SUMMARY_FAMILY
                             },
                             delta = delta,
+                            receivedAtNanos = receivedAtNanos.takeIf { event.opt("delta") is String },
                         )
                     }
                 }
@@ -307,6 +310,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                                 AssistantBlockKind.TOOL_CALL,
                                 call.contentIndex,
                                 delta,
+                                receivedAtNanos.takeIf { event.opt("delta") is String },
                             ),
                         )
                     }

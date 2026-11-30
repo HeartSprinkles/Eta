@@ -102,13 +102,13 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             .build()
 
         runController.throwIfCancelled()
-        onEvent(ProviderEvent.RequestStarted)
         return AuthorizedProviderHttp.execute(
             client = AgentHttpClient.modelClient(request.purpose),
             providerId = config.providerId,
             authMode = config.authMode,
             request = httpRequest,
             controller = runController,
+            onRequestStarted = { onEvent(ProviderEvent.RequestStarted) },
         ) { response ->
             onEvent(ProviderEvent.ResponseHeaders(response.code))
             if (!response.isSuccessful) {
@@ -200,7 +200,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             activeVisibleBlock = null
         }
 
-        fun appendVisibleDelta(kind: AssistantBlockKind, delta: String) {
+        fun appendVisibleDelta(kind: AssistantBlockKind, delta: String, receivedAtNanos: Long?) {
             if (delta.isEmpty()) return
             var block = activeVisibleBlock
             if (block?.kind != kind) {
@@ -214,10 +214,10 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 }
             }
             block.content.append(delta)
-            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta))
+            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta, receivedAtNanos))
         }
 
-        readProviderSse(stream, runController) { _, data ->
+        readProviderSse(stream, runController) { _, data, receivedAtNanos ->
             sawStreamData = true
             val payload = data.trim()
             if (payload == "[DONE]") {
@@ -244,13 +244,13 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             val reasoningDelta = visibleReasoningDelta(delta)
             if (reasoningDelta.isNotEmpty()) {
                 reasoningContent.append(reasoningDelta)
-                appendVisibleDelta(AssistantBlockKind.THINKING, reasoningDelta)
+                appendVisibleDelta(AssistantBlockKind.THINKING, reasoningDelta, receivedAtNanos)
             }
             if (delta.has("content") && !delta.isNull("content")) {
                 val text = delta.optString("content")
                 if (text.isNotEmpty()) {
                     content.append(text)
-                    appendVisibleDelta(AssistantBlockKind.TEXT, text)
+                    appendVisibleDelta(AssistantBlockKind.TEXT, text, receivedAtNanos.takeIf { delta.opt("content") is String })
                 }
             }
             val deltaToolCalls = delta.optJSONArray("tool_calls") ?: JSONArray()
@@ -286,6 +286,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                             kind = AssistantBlockKind.TOOL_CALL,
                             index = call.contentIndex,
                             delta = argsDelta,
+                            receivedAtNanos = receivedAtNanos.takeIf { function?.opt("arguments") is String },
                         )
                     )
                 }

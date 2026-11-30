@@ -30,6 +30,7 @@ import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.terminal.TerminalJobWake
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 import io.github.mangi.eta.agent.runtime.archive.AgentLegacyConversationProjection
 
@@ -1117,6 +1118,7 @@ internal object AgentRuntimeWire {
         usage.ttftSteps?.let { putInt("${prefix}ttft_steps", it) }
         usage.decodeMs?.let { putLong("${prefix}decode_ms", it) }
         usage.decodeTokens?.let { putInt("${prefix}decode_tokens", it) }
+        usage.speedMetrics?.let { putString("${prefix}speed_v1", it.encode()) }
     }
 
     private fun Bundle.getTokenUsage(prefix: String = "usage_"): AgentTokenUsage =
@@ -1135,6 +1137,7 @@ internal object AgentRuntimeWire {
             ttftSteps = optionalInt("${prefix}ttft_steps"),
             decodeMs = optionalLong("${prefix}decode_ms"),
             decodeTokens = optionalInt("${prefix}decode_tokens"),
+            speedMetrics = TokenSpeedMetrics.decode(getString("${prefix}speed_v1")),
         )
 
     private fun decodeCustomHeaders(raw: String?): List<CustomHeader> =

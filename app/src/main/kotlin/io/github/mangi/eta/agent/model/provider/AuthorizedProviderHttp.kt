@@ -18,6 +18,7 @@ internal object AuthorizedProviderHttp {
         controller: AgentRunController,
         accessToken: (String, String, AgentRunController, String?) -> String =
             { id, mode, run, rejected -> ProviderCredentialRepository.accessToken(id, mode, run, rejected) },
+        onRequestStarted: () -> Unit = {},
         consume: (Response) -> T,
     ): T {
         val profile = ProviderConnectionProfile.forAuthMode(authMode)
@@ -44,6 +45,7 @@ internal object AuthorizedProviderHttp {
             val binding = controller.register(call::cancel)
             try {
                 controller.throwIfCancelled()
+                onRequestStarted()
                 call.execute().use { response ->
                     controller.throwIfCancelled()
                     if (profile != null && response.code == 401 && !refreshed) {
