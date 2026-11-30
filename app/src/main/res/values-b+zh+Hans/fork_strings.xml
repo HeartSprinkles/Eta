@@ -2,4 +2,5 @@
 <resources>
     <string name="chat_stats_usage_title">用量</string>
     <string name="execution_bg_cmd_continue">继续处理</string>
+    <string name="ui_update_no_release">暂无可用更新</string>
 </resources>

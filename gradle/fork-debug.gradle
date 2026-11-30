@@ -4,7 +4,16 @@ def forkDebugSuffix = providers.gradleProperty('eta.applicationIdSuffix').getOrE
 if (!forkDebugSuffix.isEmpty() && !(forkDebugSuffix ==~ /\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/)) {
     throw new GradleException('eta.applicationIdSuffix must be empty or a dot-prefixed Android package suffix')
 }
+// Read the same origin used by fork maintenance, not the local Git remotes.
+def forkMaintenanceConfig = rootProject.layout.projectDirectory.file('.github/fork-maintenance.json')
+def forkOrigin = new groovy.json.JsonSlurper().parseText(providers.fileContents(forkMaintenanceConfig).asText.get()).origin
+if (!(forkOrigin instanceof String) || !(forkOrigin ==~ /[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+/)) {
+    throw new GradleException('fork-maintenance.json origin must be a GitHub owner/repository')
+}
+def forkLatestReleaseUrl = '"https://api.github.com/repos/' + forkOrigin + '/releases/latest"'
+
 extensions.getByName('androidComponents').finalizeDsl { android ->
+    android.defaultConfig.buildConfigField('String', 'FORK_LATEST_RELEASE_URL', forkLatestReleaseUrl)
     // Do not change namespace, implementation classes, app version, or protocol strings.
     android.defaultConfig.applicationId = 'io.github.mangi.etafork'
     // An explicitly empty property is reserved for CI's production-identity Debug fixture.

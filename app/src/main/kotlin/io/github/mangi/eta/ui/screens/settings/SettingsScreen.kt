@@ -81,6 +81,7 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -183,14 +184,22 @@ private fun SettingsPageContent(
         if (!checkingUpdate) {
             checkingUpdate = true
             coroutineScope.launch {
-                val release = runCatching {
+                val release = try {
                     withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() }
-                }.getOrNull()
-                checkingUpdate = false
+                } catch (_: IOException) {
+                    Toast.makeText(
+                        context.applicationContext,
+                        context.getString(R.string.ui_update_check_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                } finally {
+                    checkingUpdate = false
+                }
                 when {
                     release == null -> Toast.makeText(
                         context.applicationContext,
-                        context.getString(R.string.ui_update_check_failed),
+                        context.getString(R.string.ui_update_no_release),
                         Toast.LENGTH_SHORT,
                     ).show()
                     AppUpdateChecker.isNewer(release.version, appVersionName) -> availableUpdate = release
