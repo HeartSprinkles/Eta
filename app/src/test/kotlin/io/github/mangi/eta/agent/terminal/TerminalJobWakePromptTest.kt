@@ -1,14 +1,18 @@
 package io.github.mangi.eta.agent.terminal
 
 import android.app.Application
+import android.content.Context
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.ui.MainActivity
 import java.io.File
 import org.json.JSONArray
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +23,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], application = Application::class, qualifiers = "en-rUS")
 class TerminalJobWakePromptTest {
     private val context get() = RuntimeEnvironment.getApplication()
+    private var jobStoreBinding: AutoCloseable? = null
+
+    @Before
+    fun bindJobStore() {
+        jobStoreBinding = bindTerminalJobStoreForTest(context)
+    }
+
+    @After
+    fun restoreJobStore() {
+        jobStoreBinding?.close()
+    }
 
     @Test
     fun `only task ID, status, exit code and instructions for an explicit read are included`() {
@@ -85,7 +100,8 @@ class TerminalJobWakePromptTest {
     @Test
     fun `missing job, wrong conversation, and unapproved or unfinished tasks are rejected`() {
         val task = completedWakeJob("job_abcd1234")
-        val proof = TerminalJobWakePrompt.authorization(task)
+        val intent = requireNotNull(BackgroundCommandNotification.continueIntent(context, task))
+        val proof = requireNotNull(intent.getStringExtra(MainActivity.EXTRA_JOB_WAKE_PROOF))
         writeTasks(task)
 
         assertNotNull(TerminalJobWakePrompt.load(context, task.id, "conv-1", proof))
@@ -95,6 +111,13 @@ class TerminalJobWakePromptTest {
         assertNull(TerminalJobWakePrompt.fromTask(context, task.copy(completedAt = null), "conv-1", proof))
         assertNull(TerminalJobWakePrompt.fromTask(context, task.copy(commandTask = false), "conv-1", proof))
         assertNull(TerminalJobWakePrompt.fromTask(context, task.copy(wakeConversationKey = null), "conv-1", proof))
+
+        val replacement = task.copy(startedAt = task.startedAt + 1)
+        writeTasks(replacement)
+        assertNull(TerminalJobWakePrompt.load(context, task.id, "conv-1", proof))
+        assertNotNull(
+            TerminalJobWakePrompt.load(context, replacement.id, "conv-1", TerminalJobWakePrompt.authorization(replacement)),
+        )
     }
 
     @Test
@@ -119,8 +142,19 @@ class TerminalJobWakePromptTest {
     }
 
     private fun writeTasks(vararg tasks: DetachedTask): File = DetachedTaskSupervisor.defaultRecordsFile(context).apply {
-        writeText(JSONArray(tasks.map { it.toRecordJson() }).toString())
+        writeText(JSONArray().apply { tasks.forEach { put(it.toRecordJson()) } }.toString())
+        val jobs = TerminalRuntime.backgroundJobs(context)
+        tasks.forEach { assertEquals("Task fixture did not round trip through the Runtime store", it, jobs.findWakeTask(it.id)) }
     }
+}
+
+/** Robolectric reuses the sandbox's statics, but each test has a fresh Application and filesDir. */
+internal fun bindTerminalJobStoreForTest(context: Context): AutoCloseable = synchronized(TerminalRuntime) {
+    val field = TerminalRuntime::class.java.getDeclaredField("backgroundJobs").apply { isAccessible = true }
+    val previous = field.get(null)
+    field.set(null, null)
+    TerminalRuntime.backgroundJobs(context)
+    AutoCloseable { synchronized(TerminalRuntime) { field.set(null, previous) } }
 }
 
 internal fun completedWakeJob(id: String, conversationId: String = "conv-1"): DetachedTask = DetachedTask(
