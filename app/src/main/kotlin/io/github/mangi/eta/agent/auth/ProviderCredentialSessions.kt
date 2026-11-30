@@ -7,6 +7,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** 刷新锁只合并同一账号的网络请求；注销不等待网络，并使旧请求的回写失效。 */
 internal class ProviderCredentialSessions(
@@ -21,6 +24,9 @@ internal class ProviderCredentialSessions(
         var loginGeneration = 0L
     }
     private val sessions = ConcurrentHashMap<String, Session>()
+    private val mutableCredentialRevision = MutableStateFlow(0L)
+    /** Process-local invalidation only; it contains no provider, account or token data. */
+    val credentialRevision = mutableCredentialRevision.asStateFlow()
 
     fun account(providerId: String, authMode: String): ProviderAccountSummary? {
         val session = session(providerId)
@@ -55,7 +61,7 @@ internal class ProviderCredentialSessions(
             controller.throwIfCancelled()
             // 浏览器登录尚未成功时，原会话仍可刷新；取消登录不能丢掉已经轮换的凭据。
             requireGeneration(session.loginGeneration, loginGeneration)
-            storage.write(providerId, credential)
+            writeCredential(providerId, credential)
             ++session.generation
             credential
         }
@@ -91,7 +97,7 @@ internal class ProviderCredentialSessions(
             // 轮换已在服务端完成，即使调用方刚取消，也先保存有效结果，避免丢失新的 refresh token。
             session.stateLock.withLock {
                 requireGeneration(session.generation, generation)
-                storage.write(providerId, refreshed)
+                writeCredential(providerId, refreshed)
             }
             controller.throwIfCancelled()
             return requireCredential(refreshed, authMode).accessToken
@@ -106,10 +112,10 @@ internal class ProviderCredentialSessions(
             ++session.generation
             ++session.loginGeneration
             val current = try { storage.read(providerId) } catch (_: ProviderAuthException) {
-                storage.delete(providerId)
+                deleteCredential(providerId)
                 return false
             }
-            if (current != null && current.authMode == authMode) storage.write(providerId, current.withoutTokens())
+            if (current != null && current.authMode == authMode) writeCredential(providerId, current.withoutTokens())
             current?.takeIf { it.authMode == authMode }
         } ?: return true
         return try { oauth.revoke(credential, controller) } catch (_: ProviderAuthException) { false }
@@ -120,16 +126,25 @@ internal class ProviderCredentialSessions(
         session.stateLock.withLock {
             ++session.generation
             ++session.loginGeneration
-            storage.delete(providerId)
+            deleteCredential(providerId)
         }
     }
 
     private fun invalidate(providerId: String, session: Session, generation: Long) {
         session.stateLock.withLock {
             if (session.generation != generation) return
-            storage.read(providerId)?.let { storage.write(providerId, it.withoutTokens()) }
+            storage.read(providerId)?.let { writeCredential(providerId, it.withoutTokens()) }
             ++session.generation
         }
+    }
+
+    private fun writeCredential(providerId: String, credential: ProviderCredential) {
+        storage.write(providerId, credential)
+        mutableCredentialRevision.update { it + 1 }
+    }
+
+    private fun deleteCredential(providerId: String) {
+        if (storage.delete(providerId)) mutableCredentialRevision.update { it + 1 }
     }
 
     private fun requireCredential(credential: ProviderCredential?, authMode: String): ProviderCredential {

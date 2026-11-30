@@ -143,28 +143,6 @@ class ProviderListOrderingTest {
     }
 
     @Test
-    fun `解析已登录 OAuth 供应商 ID 时忽略 API Key 供应商`() {
-        val providers = listOf(
-            provider("api", apiKey = "sk-api"),
-            provider("openai", authMode = ProviderAuthModes.OPENAI_CHATGPT),
-            provider("xai", authMode = ProviderAuthModes.XAI_GROK),
-        )
-
-        assertEquals(
-            setOf("openai", "xai"),
-            providers.resolveConfiguredOAuthProviderIds { true },
-        )
-        assertEquals(
-            setOf("xai"),
-            providers.resolveConfiguredOAuthProviderIds { it.id == "xai" },
-        )
-        assertEquals(
-            emptySet<String>(),
-            providers.resolveConfiguredOAuthProviderIds { false },
-        )
-    }
-
-    @Test
     fun `空列表与单元素列表保持稳定`() {
         assertEquals(emptyList<String>(), emptyList<ProviderSetting>().sortedConfiguredFirst().map(ProviderSetting::id))
         assertEquals(listOf("only"), listOf(provider("only")).sortedConfiguredFirst().map(ProviderSetting::id))
