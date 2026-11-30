@@ -295,7 +295,7 @@ internal class AgentRuntimeClient(
         val receiver = Messenger(ClientHandler(onEvent = {}, onResult = {
             mailbox.set(it)
             received.countDown()
-        }, onRequestIngested = {}))
+        }, onRequestIngested = {}, onWakeAdmitted = {})) // Reading a completed result never submits a wake.
         service.send(Message.obtain(null, AgentRuntimeWire.MSG_READ_CONTEXT_RESULT).apply {
             replyTo = receiver
             data = AgentRuntimeWire.ackBundle(completed.result.runId).apply {
