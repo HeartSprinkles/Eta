@@ -22,12 +22,70 @@ class ProviderCredentialSessionsTest {
         val storage = MemoryStorage().apply { write(PROVIDER_ID, credential()) }
         val sessions = ProviderCredentialSessions(storage, FakeOAuthClient(login = { credential() })) { NOW }
         val original = sessions.binding(PROVIDER_ID, AUTH_MODE)
+        assertEquals(0L, sessions.credentialRevision.value)
         sessions.login(PROVIDER_ID, AUTH_MODE, AgentRunController()) {}
+        assertEquals(1L, sessions.credentialRevision.value)
         assertFalse(sessions.isCurrent(original))
         val replacement = sessions.binding(PROVIDER_ID, AUTH_MODE)
         sessions.disconnect(PROVIDER_ID, AUTH_MODE, AgentRunController())
+        assertEquals(2L, sessions.credentialRevision.value)
         assertFalse(sessions.isCurrent(replacement))
         assertTrue(requireNotNull(sessions.account(PROVIDER_ID, AUTH_MODE)).needsReauthentication)
+    }
+
+    @Test
+    fun disconnectSignalsLocalLogoutBeforeUnconfirmedRevocation() {
+        val original = credential()
+        val storage = MemoryStorage().apply { write(PROVIDER_ID, original) }
+        lateinit var sessions: ProviderCredentialSessions
+        val client = FakeOAuthClient(revoke = {
+            assertEquals(original.withoutTokens(), storage.read(PROVIDER_ID))
+            assertEquals(1L, sessions.credentialRevision.value)
+            throw ProviderAuthException("oauth_network_error", "测试撤销失败")
+        })
+        sessions = ProviderCredentialSessions(storage, client) { NOW }
+
+        assertEquals(false, sessions.disconnect(PROVIDER_ID, AUTH_MODE, AgentRunController()))
+        assertEquals(1L, sessions.credentialRevision.value)
+    }
+
+    @Test
+    fun disconnectDeletesUnreadableCredentialAndForgettingAnAbsentCredentialDoesNotSignal() {
+        val storage = MemoryStorage().apply {
+            write(PROVIDER_ID, credential())
+            failReads = true
+        }
+        val sessions = ProviderCredentialSessions(storage, FakeOAuthClient()) { NOW }
+
+        assertEquals(false, sessions.disconnect(PROVIDER_ID, AUTH_MODE, AgentRunController()))
+        assertEquals(1L, sessions.credentialRevision.value)
+        storage.failReads = false
+        assertNull(storage.read(PROVIDER_ID))
+        sessions.forget(PROVIDER_ID)
+        assertEquals(1L, sessions.credentialRevision.value)
+    }
+
+    @Test
+    fun failedWriteAndDeleteDoNotChangeRevisionOrStoredCredential() {
+        val original = credential()
+        val storage = MemoryStorage().apply {
+            write(PROVIDER_ID, original)
+            failWrites = true
+            failDeletes = true
+        }
+        val sessions = ProviderCredentialSessions(storage, FakeOAuthClient(login = {
+            original.copy(accessToken = "replacement-access")
+        })) { NOW }
+
+        assertEquals("credential_storage_failed", assertThrows(ProviderAuthException::class.java) {
+            sessions.login(PROVIDER_ID, AUTH_MODE, AgentRunController()) {}
+        }.code)
+        assertEquals(0L, sessions.credentialRevision.value)
+        assertEquals("credential_storage_failed", assertThrows(ProviderAuthException::class.java) {
+            sessions.forget(PROVIDER_ID)
+        }.code)
+        assertEquals(0L, sessions.credentialRevision.value)
+        assertEquals(original, storage.read(PROVIDER_ID))
     }
 
     @Test
@@ -55,6 +113,7 @@ class ProviderCredentialSessionsTest {
             releaseRefresh.countDown()
             assertEquals(setOf("rotated-access"), requests.map { it.get(5, TimeUnit.SECONDS) }.toSet())
             assertEquals(1, client.refreshes.get())
+            assertEquals(1L, sessions.credentialRevision.value)
             assertEquals("rotated-refresh", storage.read(PROVIDER_ID)?.refreshToken)
         } finally {
             releaseRefresh.countDown()
@@ -79,10 +138,12 @@ class ProviderCredentialSessionsTest {
             await(refreshStarted)
             sessions.forget(PROVIDER_ID)
             assertNull(storage.read(PROVIDER_ID))
+            assertEquals(1L, sessions.credentialRevision.value)
             releaseRefresh.countDown()
             val failure = assertThrows(ExecutionException::class.java) { request.get(5, TimeUnit.SECONDS) }
             assertEquals("oauth_session_changed", (failure.cause as ProviderAuthException).code)
             assertNull(storage.read(PROVIDER_ID))
+            assertEquals(1L, sessions.credentialRevision.value)
         } finally {
             releaseRefresh.countDown()
             executor.shutdownNow()
@@ -110,6 +171,7 @@ class ProviderCredentialSessionsTest {
             assertEquals("oauth_access_denied", assertThrows(ProviderAuthException::class.java) {
                 sessions.login(PROVIDER_ID, AUTH_MODE, AgentRunController()) {}
             }.code)
+            assertEquals(0L, sessions.credentialRevision.value)
             releaseRefresh.countDown()
             assertEquals("rotated-access", request.get(5, TimeUnit.SECONDS))
             assertEquals("rotated-refresh", storage.read(PROVIDER_ID)?.refreshToken)
@@ -132,6 +194,7 @@ class ProviderCredentialSessionsTest {
             sessions.accessToken(PROVIDER_ID, AUTH_MODE, AgentRunController())
         }
         assertEquals("new-refresh", storage.read(PROVIDER_ID)?.refreshToken)
+        assertEquals(1L, sessions.credentialRevision.value)
         assertEquals("new-access", sessions.accessToken(PROVIDER_ID, AUTH_MODE, AgentRunController()))
         assertEquals(1, client.refreshes.get())
     }
@@ -148,6 +211,7 @@ class ProviderCredentialSessionsTest {
             sessions.accessToken(PROVIDER_ID, AUTH_MODE, AgentRunController())
         }
         assertEquals("oauth_network_error", failure.code)
+        assertEquals(0L, sessions.credentialRevision.value)
         assertEquals(original, storage.read(PROVIDER_ID))
         assertFalse(requireNotNull(sessions.account(PROVIDER_ID, AUTH_MODE)).needsReauthentication)
     }
@@ -165,6 +229,7 @@ class ProviderCredentialSessionsTest {
             sessions.accessToken(PROVIDER_ID, AUTH_MODE, AgentRunController())
         }.code)
         assertEquals(original.withoutTokens(), storage.read(PROVIDER_ID))
+        assertEquals(1L, sessions.credentialRevision.value)
         assertTrue(requireNotNull(sessions.account(PROVIDER_ID, AUTH_MODE)).needsReauthentication)
         assertEquals("oauth_login_required", assertThrows(ProviderAuthException::class.java) {
             sessions.accessToken(PROVIDER_ID, AUTH_MODE, AgentRunController())
@@ -198,6 +263,7 @@ class ProviderCredentialSessionsTest {
             val failure = assertThrows(ExecutionException::class.java) { first.get(5, TimeUnit.SECONDS) }
             assertEquals("oauth_session_changed", (failure.cause as ProviderAuthException).code)
             assertEquals("login-2", storage.read(PROVIDER_ID)?.accessToken)
+            assertEquals(1L, sessions.credentialRevision.value)
         } finally {
             releaseFirst.countDown()
             executor.shutdownNow()
@@ -214,18 +280,35 @@ class ProviderCredentialSessionsTest {
 
         assertEquals("new-access", sessions.accessToken(PROVIDER_ID, AUTH_MODE, AgentRunController(), "old-access"))
         assertEquals(0, client.refreshes.get())
+        assertEquals(0L, sessions.credentialRevision.value)
     }
 
     private class MemoryStorage : ProviderCredentialStorage {
         private val credentials = ConcurrentHashMap<String, ProviderCredential>()
-        override fun read(providerId: String): ProviderCredential? = credentials[providerId]
-        override fun write(providerId: String, credential: ProviderCredential) { credentials[providerId] = credential }
-        override fun delete(providerId: String) { credentials.remove(providerId) }
+        var failReads = false
+        var failWrites = false
+        var failDeletes = false
+
+        override fun read(providerId: String): ProviderCredential? {
+            if (failReads) throw ProviderAuthException("credential_storage_failed", "fixture read failure")
+            return credentials[providerId]
+        }
+
+        override fun write(providerId: String, credential: ProviderCredential) {
+            if (failWrites) throw ProviderAuthException("credential_storage_failed", "fixture write failure")
+            credentials[providerId] = credential
+        }
+
+        override fun delete(providerId: String): Boolean {
+            if (failDeletes) throw ProviderAuthException("credential_storage_failed", "fixture delete failure")
+            return credentials.remove(providerId) != null
+        }
     }
 
     private class FakeOAuthClient(
         private val login: () -> ProviderCredential = { error("Unexpected login") },
         private val refresh: (ProviderCredential, AgentRunController) -> ProviderCredential = { _, _ -> error("Unexpected refresh") },
+        private val revoke: () -> Boolean = { true },
     ) : ProviderOAuthClient {
         val refreshes = AtomicInteger()
         override fun login(provider: OAuthProvider, controller: AgentRunController,
@@ -234,7 +317,7 @@ class ProviderCredentialSessionsTest {
             refreshes.incrementAndGet()
             return refresh.invoke(credential, controller)
         }
-        override fun revoke(credential: ProviderCredential, controller: AgentRunController): Boolean = true
+        override fun revoke(credential: ProviderCredential, controller: AgentRunController): Boolean = revoke()
     }
 
     private companion object {

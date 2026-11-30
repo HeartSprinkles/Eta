@@ -14,13 +14,6 @@ internal fun ProviderSetting.isConfiguredForUse(configuredOAuthProviderIds: Set<
     else -> false
 }
 
-/** Select OAuth provider IDs whose credential lookup completed successfully and found a usable account. */
-internal fun List<ProviderSetting>.resolveConfiguredOAuthProviderIds(
-    hasUsableAccount: (ProviderSetting) -> Boolean,
-): Set<String> = asSequence()
-    .filter { ProviderAuthModes.isOAuth(it.authMode) && hasUsableAccount(it) }
-    .mapTo(mutableSetOf(), ProviderSetting::id)
-
 /** Match the credential session's entitlement and reauthentication checks without exposing tokens. */
 internal fun ProviderAccountSummary.isUsableCredential(): Boolean = !needsReauthentication && planEnabled
 
