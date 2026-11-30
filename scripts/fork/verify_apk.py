@@ -98,24 +98,41 @@ def verify_manifest(manifest: str, expected: str) -> None:
                 assert f'"{other}.{suffix}"' not in manifest, f"Leaked installation identity: {other}.{suffix}"
 
 
+def verify_package_name(badging: str, expected: str) -> None:
+    records = [line for line in badging.splitlines() if line.startswith("package:")]
+    if len(records) != 1:
+        raise ValueError("Expected exactly one package record in aapt2 badging")
+    match = re.match(r"package: name='([^']+)'(?:\s|$)", records[0])
+    if match is None:
+        raise ValueError("Cannot extract APK package name from aapt2 badging")
+    if match[1] != expected:
+        raise ValueError(f"APK package mismatch: expected {expected!r}, got {match[1]!r}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("expected", choices=INSTALLATION_PACKAGES)
     parser.add_argument("build_type", nargs="?", choices=("debug", "release"), default="debug")
+    parser.add_argument("--apk", type=Path, help="verify this exact APK, which must match Gradle output metadata")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("APK identity verification requires Python assertions to be enabled")
     output = Path("app/build/outputs/apk") / args.build_type
     metadata = json.loads((output / "output-metadata.json").read_text())
     assert metadata["applicationId"] == args.expected, metadata["applicationId"]
     assert len(metadata["elements"]) == 1
     apk = output / metadata["elements"][0]["outputFile"]
+    if args.apk is not None:
+        if args.apk.resolve() != apk.resolve():
+            parser.error(f"Selected APK {args.apk} does not match Gradle output {apk}")
+        apk = args.apk
     assert apk.is_file(), apk
     build_tools = Path(os.environ["ANDROID_HOME"]) / "build-tools"
     versions = sorted(build_tools.glob("*/aapt2"), key=lambda path: [int(p) for p in re.findall(r"\d+", path.parent.name)])
     assert versions, "aapt2 is required"
     aapt2 = str(versions[-1])
     badging = subprocess.check_output([aapt2, "dump", "badging", str(apk)], text=True)
-    match = re.search(r"^package: name='([^']+)'", badging, re.MULTILINE)
-    assert match and match.group(1) == args.expected, badging[:200]
+    verify_package_name(badging, args.expected)
     manifest = subprocess.check_output([aapt2, "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"], text=True)
     verify_manifest(manifest, args.expected)
     # Release resource optimization may shorten the ZIP path; resolve it from the table.
