@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="chat_stats_usage_title">用量</string>
+    <string name="chat_stats_exact_total">精確合計</string>
     <string name="execution_bg_cmd_continue">繼續處理</string>
     <string name="ui_update_no_release">目前沒有可用更新</string>
     <string name="ui_about_view_independent_release">查看正式版（獨立安裝）</string>
