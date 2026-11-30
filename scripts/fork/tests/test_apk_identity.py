@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_apk import COMPONENT_CLASSES, INSTALLATION_PACKAGES, NAMESPACE, verify_manifest
+from verify_apk import COMPONENT_CLASSES, INSTALLATION_PACKAGES, NAMESPACE, verify_manifest, verify_package_name
 
 
 def manifest_for(package, protection_level="(type 0x10)0x2"):
@@ -24,6 +24,24 @@ def manifest_for(package, protection_level="(type 0x10)0x2"):
 
 
 class ApkIdentityVerifierTest(unittest.TestCase):
+    def test_accepts_release_package_from_badging(self):
+        verify_package_name(
+            "package: name='io.github.mangi.etafork' versionCode='1'\napplication-label:'Eta'\n",
+            "io.github.mangi.etafork",
+        )
+
+    def test_rejects_badging_without_an_unambiguous_release_package(self):
+        expected = "io.github.mangi.etafork"
+        for badging in (
+            "package: name='io.github.mangi.eta' versionCode='1'",
+            "package: name='io.github.mangi.etafork.debug' versionCode='1'",
+            "application-label:'Eta'",
+            f"package: name='{expected}",
+            f"package: name='{expected}'\npackage: name='{NAMESPACE}'",
+        ):
+            with self.subTest(badging=badging), self.assertRaises(ValueError):
+                verify_package_name(badging, expected)
+
     def test_both_fork_packages_keep_original_component_classes(self):
         for package in INSTALLATION_PACKAGES:
             with self.subTest(package=package):
