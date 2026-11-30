@@ -2,4 +2,5 @@
 <resources>
     <string name="chat_stats_usage_title">Usage</string>
     <string name="execution_bg_cmd_continue">Continue</string>
+    <string name="ui_update_no_release">No update available</string>
 </resources>

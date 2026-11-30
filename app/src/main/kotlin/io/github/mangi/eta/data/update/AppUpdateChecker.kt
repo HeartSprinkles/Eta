@@ -1,8 +1,10 @@
 package io.github.mangi.eta.data.update
 
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,17 +21,18 @@ internal data class AppLatestRelease(
  *
  * 版本号遵循发版流程的 v 前缀 + 点分数字约定（v3.0.6），比较按段进行：两段都是数字时
  * 按数值比较，否则按字符串比较。当前版本的构建类型后缀（-debug）与 CI 构建元数据（+提交号）不参与比较。
- * 所有网络与响应错误统一抛 [IOException]，由调用方提示。
+ * 最新 Release 接口返回 404 时视为没有可用发布版；其他网络与响应错误抛 [IOException]。
  */
 internal object AppUpdateChecker {
 
-    fun fetchLatest(): AppLatestRelease {
+    fun fetchLatest(httpClient: OkHttpClient = client): AppLatestRelease? {
         val request = Request.Builder()
-            .url(LATEST_RELEASE_URL)
+            .url(BuildConfig.FORK_LATEST_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", USER_AGENT)
             .build()
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
+            if (response.code == HttpURLConnection.HTTP_NOT_FOUND) return null
             if (!response.isSuccessful) {
                 throw IOException(
                     AppStrings.get(
@@ -83,10 +86,11 @@ internal object AppUpdateChecker {
     }
 
     private val client = OkHttpClient.Builder()
+        // Keep the update source pinned to the configured fork.
+        .followRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private const val LATEST_RELEASE_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
     private const val USER_AGENT = "Eta-Update-Checker"
 }
