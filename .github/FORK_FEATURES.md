@@ -15,11 +15,16 @@ Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；�
 ## 配置与 namespace 边界
 
 - 翻译资源放在各语言目录的 `fork_strings.xml`，不修改上游默认 `strings.xml`，也不定义重复同名资源期待文件顺序覆盖。
-- 安装身份由外置 `gradle/fork-debug.gradle` 的 `finalizeDsl` 覆盖，晚于上游 `defaultConfig`；Release 为 `io.github.mangi.etafork`，默认 Debug 为 `io.github.mangi.etafork.debug`。不修改上游 `namespace` 或应用版本。
+- 安装身份和 fork 应用版本由外置 `gradle/fork-debug.gradle` 的 `finalizeDsl` 在上游 `defaultConfig` 后覆盖；Release 为 `io.github.mangi.etafork`，默认 Debug 为 `io.github.mangi.etafork.debug`。上游 `app/build.gradle.kts` 与 `namespace` 保持不变。
 - 现有 `-Peta.applicationIdSuffix=.debug` 保持兼容。省略此属性默认 `.debug`；显式空值 `-Peta.applicationIdSuffix=` 仅用于 CI 的正式包名 Debug 测试夹具，不代表可分发的正式 Release。非空值必须是合法点前缀包名后缀，空白或非法值直接失败；此属性不影响 Release。
 - CI 的 `standard` 变体使用空后缀验证正式安装身份的 Debug 单测 / Lint / APK，同时构建并校验真正的无签名 Release APK；`isolated` 不传属性验证默认 Debug，并检查显式 `.debug` 兼容性。标准测试产物不能冒充签名正式版；候选验证不读取签名 Secrets。
 - Kotlin namespace 和实现类保持 `io.github.mangi.eta.*`。正式助理组件为 `io.github.mangi.etafork/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService`，Debug 为 `io.github.mangi.etafork.debug/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService`，两者均不能使用相对 `.agent...`。
 - 清单中的相对实现类由 AGP 以原 namespace 解析；CI 从实际 APK 检查所有本应用组件及语音 XML 的完整类名、包名派生 authority 和签名权限。固定 action / extra / IPC 方法名属于稳定协议，不随安装包名替换。
 - 改包名会创建独立应用，不自动继承旧包的数据、权限、默认助理或 LSPosed 启用状态。请先用应用已有备份 / 导出能力保留所需数据，再在新安装中导入和重新授权；本改动不自动安装、卸载或迁移设备数据。
 - 可共存安装不意味着可同时激活多个 LSPosed 模块；系统入口与无障碍保护的多模块运行未在本次迁移中验证。
-- 此改动不创建正式应用版本或发布标签；应用继承上游 SemVer（当前 `4.0.0`），非发布构建保留提交 SHA 元数据。新安装身份另开数据空间，不伪称兼容覆盖旧包；维护配置 / 验证能力按 SemVer 增至独立的 `1.1.0`，不以改包名为由擅自创建应用 `5.0.0` 发布。
+- fork 应用版本独立于上游和维护协议：本次准备 `versionName = 4.1.0`、`versionCode = 2026113001`。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.1.0.apk`。
+
+## 更新检查与签名发布
+
+- 更新源由 `.github/fork-maintenance.json` 的 `origin` 在构建时写入 `BuildConfig.FORK_LATEST_RELEASE_URL`，当前为 `https://api.github.com/repos/HeartSprinkles/Eta/releases/latest`。应用不回退到上游更新源；草稿不出现在该接口，返回 HTTP 404 时提示无可用更新，其他 HTTP、网络或响应错误仍提示检查失败。`AppUpdateCheckerTest` 覆盖配置地址、404、其他错误及版本后缀比较。
+- 标签工作流在上传前用 `apksigner` 验证签名，再通过 `verify_apk.py io.github.mangi.etafork release --apk <签名 APK>` 对同一个文件校验实际包名、组件、签名权限和 authority；元数据或无签名 CI 夹具不能代替这一步。通过相关检查后仅创建草稿，正式发布由维护者手动执行。参见 [Fork 发版流程](UPSTREAM_SYNC.md#fork-发版)。
