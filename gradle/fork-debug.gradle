@@ -1,4 +1,4 @@
-// Fork-owned installation identity overlay. Applied Groovy avoids Android plugin
+// Fork-owned installation identity and release configuration. Applied Groovy avoids Android plugin
 // types on a Kotlin script compilation classpath; finalizeDsl runs after upstream defaults.
 def forkDebugSuffix = providers.gradleProperty('eta.applicationIdSuffix').getOrElse('.debug')
 if (!forkDebugSuffix.isEmpty() && !(forkDebugSuffix ==~ /\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/)) {
@@ -14,8 +14,11 @@ def forkLatestReleaseUrl = '"https://api.github.com/repos/' + forkOrigin + '/rel
 
 extensions.getByName('androidComponents').finalizeDsl { android ->
     android.defaultConfig.buildConfigField('String', 'FORK_LATEST_RELEASE_URL', forkLatestReleaseUrl)
-    // Do not change namespace, implementation classes, app version, or protocol strings.
+    // Do not change namespace, implementation classes, or protocol strings.
     android.defaultConfig.applicationId = 'io.github.mangi.etafork'
+    // Fork release version; keep the date-based versionCode increasing for upgrades.
+    android.defaultConfig.versionName = '4.1.0'
+    android.defaultConfig.versionCode = 2026113001
     // An explicitly empty property is reserved for CI's production-identity Debug fixture.
     android.buildTypes.getByName('debug').applicationIdSuffix = forkDebugSuffix
 }

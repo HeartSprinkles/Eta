@@ -1,4 +1,4 @@
-# Fork Git 维护流程（1.1.0）
+# Fork Git 维护流程（1.2.0）
 
 维护对象：`HeartSprinkles/Eta`；上游：`Mangi-11/Eta`。默认用 rebase，禁止把上游直接 merge/pull 到混合定制分支。
 
@@ -42,6 +42,12 @@ git push --force-with-lease="refs/heads/custom-main:$old_custom" origin custom-m
 - `Fork Check` 覆盖 feature/*、custom-main 推送和指向 custom-main 的 PR。保留上游原有 CI 文件不进行大面积改写；本 fork 的主动维护检查由独立 fork-* 工作流承担。
 
 冲突失败时，tracking 可能已快进，但 custom-main 保持原值；这不是完成同步。下一步由维护 Agent 检查、人工 rebase 并验证，不能把网页 “Sync fork” 或仅 tracking 更新当成 custom-main 已同步。测试失败的候选分支保留供检查；不要盲目重复提升。
+
+## Fork 发版
+
+- 在 `gradle/fork-debug.gradle` 更新 fork 应用的 `versionName`，并递增 `versionCode`；应用版本与维护工具版本独立，参见 [Fork 变更记录](FORK_CHANGELOG.md)。
+- 核对 Actions 验证的完整 SHA，并确认远端 `custom-main` 仍指向该 SHA；只从这个已验证的精确 SHA 创建与 `versionName` 一致的新标签（例如 `v4.1.0`），不用分支名或当前 `HEAD` 代替。旧 `v4.0.0` 标签及对应草稿原样保留，不重打标签或补发旧版。
+- 标签工作流在上传前验证同一个实际 Release APK 的签名与正式包名 `io.github.mangi.etafork`，并核对标签与 `versionName`。签名、APK 身份与版本校验以及 Lint、单元测试通过后，才会创建带 Release APK 的草稿，不会公开发布。维护者另行核对说明和附件后手动发布，草稿不进入应用更新源。
 
 ## 本地护栏与回滚
 
