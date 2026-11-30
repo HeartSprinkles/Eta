@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.settings
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -74,6 +76,7 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
+import io.github.mangi.eta.data.update.independentReleasePageForBuild
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
@@ -173,6 +176,7 @@ private fun SettingsPageContent(
     // 关于组：版本信息与更新检查。结果对话框在列表外渲染，状态需要页面级 owner。
     val appVersionName = BuildConfig.VERSION_NAME
     val appVersionSummary = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    val independentReleasePageUrl = independentReleasePageForBuild()
     val openUrl: (String) -> Unit = { url ->
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
@@ -447,6 +451,7 @@ private fun SettingsPageContent(
         title = stringResource(R.string.ui_set_up_7debf9),
         onBack = onBack,
         overlay = {
+            if (independentReleasePageUrl != null) return@ScaffoldPage
             val activeUpdate = availableUpdate ?: retainedUpdate
             GlassDialog(
                 show = availableUpdate != null,
@@ -782,22 +787,40 @@ private fun SettingsPageContent(
                     summary = appVersionSummary,
                     startAction = { SettingsIcon(Icons.Rounded.Info) },
                 )
-                ArrowPreference(
-                    title = stringResource(R.string.ui_about_update_title),
-                    summary = if (checkingUpdate) {
-                        stringResource(R.string.ui_about_update_checking)
-                    } else {
-                        null
-                    },
-                    startAction = {
-                        SettingsIcon(
-                            icon = Icons.Rounded.SystemUpdate,
-                            enabled = !checkingUpdate,
-                        )
-                    },
-                    enabled = !checkingUpdate,
-                    onClick = checkForUpdate,
-                )
+                if (independentReleasePageUrl != null) {
+                    ArrowPreference(
+                        title = stringResource(R.string.ui_about_view_independent_release),
+                        startAction = { SettingsIcon(Icons.AutoMirrored.Rounded.OpenInNew) },
+                        onClick = {
+                            try {
+                                openUrl(independentReleasePageUrl)
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(
+                                    context.applicationContext,
+                                    R.string.provider_i18n_cannot_open_browser,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    )
+                } else {
+                    ArrowPreference(
+                        title = stringResource(R.string.ui_about_update_title),
+                        summary = if (checkingUpdate) {
+                            stringResource(R.string.ui_about_update_checking)
+                        } else {
+                            null
+                        },
+                        startAction = {
+                            SettingsIcon(
+                                icon = Icons.Rounded.SystemUpdate,
+                                enabled = !checkingUpdate,
+                            )
+                        },
+                        enabled = !checkingUpdate,
+                        onClick = checkForUpdate,
+                    )
+                }
                 ArrowPreference(
                     title = stringResource(R.string.ui_about_feedback_title),
                     startAction = { SettingsIcon(Icons.Rounded.BugReport) },
