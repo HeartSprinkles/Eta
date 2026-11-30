@@ -322,10 +322,11 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
         var stopDetails: JSONObject? = null
         var usage: AgentTokenUsage? = null
 
-        readProviderSse(stream, runController) { event, payload ->
+        readProviderSse(stream, runController) { event, payload, receivedAtNanos ->
             val result = processEvent(
                 event = event,
                 payload = payload.trim(),
+                receivedAtNanos = receivedAtNanos,
                 blocks = blocks,
                 content = content,
                 reasoning = reasoning,
@@ -393,6 +394,7 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
     private fun processEvent(
         event: String,
         payload: String,
+        receivedAtNanos: Long?,
         blocks: MutableMap<Int, AnthropicBlock>,
         content: StringBuilder,
         reasoning: StringBuilder,
@@ -417,7 +419,7 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
                 }
                 else -> return
             }
-            onEvent(ProviderEvent.BlockDelta(kind, block.index, text))
+            onEvent(ProviderEvent.BlockDelta(kind, block.index, text, receivedAtNanos))
         }
 
         return when (type) {
@@ -488,6 +490,7 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
                                     kind = AssistantBlockKind.TOOL_CALL,
                                     index = index,
                                     delta = partial,
+                                    receivedAtNanos = receivedAtNanos.takeIf { delta.opt("partial_json") is String },
                                 )
                             )
                         }

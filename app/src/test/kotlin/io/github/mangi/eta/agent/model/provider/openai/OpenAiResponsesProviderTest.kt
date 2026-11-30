@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model.provider.openai
 
 import com.sun.net.httpserver.HttpServer
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
@@ -25,6 +26,8 @@ import org.junit.Test
 import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
+import io.github.mangi.eta.agent.model.ModelRequestTiming
+import io.github.mangi.eta.agent.model.TurnMetricsAccumulator
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
@@ -46,6 +49,59 @@ class OpenAiResponsesProviderTest {
             assertEquals(1, all.count { it.optString("name") == "fetch_url" })
         }
         assertEquals("原始目录不得被 Provider 投影修改", 2, functions.length())
+    }
+
+    @Test
+    fun terminalReconciliationDeltasHaveNoProviderContentTimestamp() {
+        val body = buildString {
+            append(responseTextEvent("response.output_text.delta", "msg_1", 0, "delta", "首段"))
+            append(responseTextEvent("response.output_text.done", "msg_1", 0, "text", "首段后缀"))
+            val terminal = JSONObject().put("status", "completed").put("output", JSONArray()
+                .put(messageItem("msg_1", "首段后缀")).put(messageItem("msg_2", "终态补齐")))
+            append(event("response.completed", JSONObject().put("response", terminal)))
+        }
+        withSseServer(body) { baseUrl ->
+            val events = mutableListOf<ProviderEvent>()
+            OpenAiResponsesProvider.complete(
+                ProviderRequest(config(baseUrl), JSONArray(), JSONArray()), AgentRunController(), events::add,
+            )
+            val deltas = events.filterIsInstance<ProviderEvent.BlockDelta>()
+            assertEquals(listOf("首段", "后缀", "终态补齐"), deltas.map { it.delta })
+            assertTrue(deltas[0].receivedAtNanos != null)
+            assertTrue(deltas.drop(1).all { it.receivedAtNanos == null })
+        }
+    }
+
+    @Test
+    fun hiddenReasoningUsageFallsBackEvenWithVisibleTextOrAReasoningSummary() {
+        for (summary in listOf("", "推理摘要")) {
+            val body = buildString {
+                if (summary.isNotEmpty()) {
+                    append(event("response.reasoning_summary_text.delta", JSONObject().put("delta", summary)))
+                }
+                append(responseTextEvent("response.output_text.delta", "msg_1", 0, "delta", "首段"))
+                append(responseTextEvent("response.output_text.delta", "msg_1", 0, "delta", "尾段"))
+                val usage = JSONObject().put("output_tokens", 100)
+                    .put("output_tokens_details", JSONObject().put("reasoning_tokens", 80))
+                val response = JSONObject().put("status", "completed").put("usage", usage)
+                append(event("response.completed", JSONObject().put("response", response)))
+            }
+            val events = mutableListOf<ProviderEvent>()
+            val assistant = OpenAiResponsesProvider.readStreamingResponse(
+                body.byteInputStream(), AgentRunController(), events::add,
+            )
+            assertEquals("首段尾段", assistant.getString("content"))
+            assertEquals(summary, assistant.getString("reasoning_content"))
+
+            // Supply a usable visible window: coalesced reads must not be the reason for fallback here.
+            val reported = TurnMetricsAccumulator().recordStep(
+                timing = ModelRequestTiming(elapsedMs = 1_000L, ttftMs = 400L, contentWindowMs = 200L),
+                stepUsage = events.filterIsInstance<ProviderEvent.Usage>().single().usage,
+            )
+            assertEquals(100, reported.outputTokens)
+            assertEquals(80, reported.reasoningTokens)
+            assertEquals(TokenSpeedMetrics(100L, 1_000L), reported.speedMetrics)
+        }
     }
 
     @Test

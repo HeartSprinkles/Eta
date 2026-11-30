@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
+import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
@@ -125,6 +126,7 @@ data class TokenUsageUi(
     val ttftSteps: Int? = null,
     val decodeMs: Long? = null,
     val decodeTokens: Int? = null,
+    val speedMetrics: TokenSpeedMetrics? = null,
 ) {
     val isEmpty: Boolean
         get() = contextTokens == null &&
@@ -139,13 +141,14 @@ data class TokenUsageUi(
             ttftMs == null &&
             ttftSteps == null &&
             decodeMs == null &&
-            decodeTokens == null
+            decodeTokens == null &&
+            speedMetrics == null
 
     val hasPerformanceStats: Boolean
         get() = (llmMs != null && llmMs > 0L) ||
             (toolMs != null && toolMs > 0L) ||
             (ttftMs != null && (ttftSteps ?: 1) > 0) ||
-            (decodeMs != null && decodeMs > 0L && (decodeTokens ?: outputTokens ?: 0) > 0)
+            speedMetrics != null
 }
 
 @Immutable

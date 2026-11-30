@@ -53,6 +53,7 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.TokenSpeed
 import io.github.mangi.eta.ui.model.TokenUsageUi
+import io.github.mangi.eta.ui.model.chatSpeedMetrics
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -93,8 +94,7 @@ internal fun TurnStatsPill(
     val toolMs = usage.toolMs ?: 0L
     val ttftSteps = usage.ttftSteps ?: if (usage.ttftMs != null) 1 else 0
     val avgTtftMs = if (ttftSteps > 0 && usage.ttftMs != null) usage.ttftMs / ttftSteps else null
-    val decodeTokens = usage.decodeTokens ?: usage.outputTokens
-    val speedText = tokenSpeedText(TokenSpeed.of(decodeTokens, usage.ttftMs, usage.llmMs))
+    val speedText = tokenSpeedText(TokenSpeed.of(usage.chatSpeedMetrics()))
     val avgTtftText = avgTtftMs?.let { statDurationText(it) }
     val llmTimeText = if (llmMs > 0L) statDurationText(llmMs) else null
     val pillLabel = when {
@@ -236,13 +236,7 @@ internal fun ContextUsageStatsPopoverPopup(
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = tokenSpeedText(
-        TokenSpeed.of(
-            outputTokens = stats.decodeTokens.takeIf { it > 0 } ?: stats.outputTokens,
-            ttftMs = stats.ttftMs,
-            totalMs = stats.llmMs,
-        ),
-    )
+    val sessionSpeed = tokenSpeedText(TokenSpeed.of(stats.speedMetrics))
 
     val body: @Composable ColumnScope.() -> Unit = {
         val totalTokens = if (stats.hasTokenUsage) stats.totalTokens else null
@@ -703,10 +697,10 @@ internal fun formatStatDuration(ms: Long): String {
     return AppStrings.get(R.string.stats_duration_min_sec, "%1\$d分%2\$d秒", minutes, remSeconds)
 }
 
-/** 流式读数直接显示；缓冲式读数加 `≈` 前缀，避免两种口径混为一谈。 */
+/** 流式窗口读数直接显示；端到端吞吐用 `≈` 区分。 */
 internal fun tokenSpeedText(speed: TokenSpeed): String? = when (speed) {
     is TokenSpeed.Streamed -> "${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
-    is TokenSpeed.Buffered -> "≈${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
+    is TokenSpeed.Approximate -> "≈${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
     TokenSpeed.Unknown -> null
 }
 

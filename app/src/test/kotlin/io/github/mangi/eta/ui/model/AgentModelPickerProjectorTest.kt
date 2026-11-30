@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.model
 
+import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderAuthModes
@@ -225,6 +226,36 @@ class AgentModelPickerProjectorTest {
     }
 
     @Test
+    fun sessionSpeedExcludesCompactionAndUnpairedRequestsAndKeepsModesSeparate() {
+        fun answer(id: String, tokens: Int?, ms: Long?, window: Long?) = AgentMessageUi(
+            id = id,
+            content = id,
+            usage = TokenUsageUi(
+                stepCount = 1, outputTokens = tokens, llmMs = ms,
+                speedMetrics = TokenSpeedMetrics.forRequest(tokens, ms, window),
+            ),
+        )
+        val messages = listOf(
+            answer("stream-a", 101, 2_000L, 800L),
+            SystemNoticeMessageUi(
+                id = "compaction", code = SystemNoticeCode.ContextCompaction,
+                usage = TokenUsageUi(stepCount = 1, outputTokens = 900, llmMs = 7_000L),
+            ),
+            answer("stream-b", 10, 1_000L, 200L),
+            answer("no-usage", null, 6_000L, 1_000L),
+            answer("no-time", 70, null, null),
+        )
+        val precise = deriveSessionStatsSummary(messages)
+        assertEquals(16_000L, precise.llmMs)
+        assertEquals(181, precise.outputTokens)
+        assertEquals(900, precise.compactionOutputTokens)
+        assertEquals(TokenSpeed.Streamed(109.0), TokenSpeed.of(precise.speedMetrics))
+
+        val mixed = deriveSessionStatsSummary(messages + answer("one-block", 100, 1_500L, 0L))
+        assertEquals(TokenSpeed.Approximate(211.0 * 1_000 / 4_500), TokenSpeed.of(mixed.speedMetrics))
+    }
+
+    @Test
     fun deriveSessionStatsSummary_aggregatesTurnsStepsTimingAndTokens() {
         val messages = listOf(
             UserMessageUi(id = "u1", content = "你好"),
@@ -274,8 +305,8 @@ class AgentModelPickerProjectorTest {
         assertEquals(800L, stats.toolMs)
         assertEquals(3_000L, stats.ttftMs)
         assertEquals(3, stats.ttftSteps)
-        assertEquals(3_000L, stats.decodeMs)
-        assertEquals(600, stats.decodeTokens)
+        // Only the first legacy row has an explicitly paired request duration and output count.
+        assertEquals(TokenSpeed.Approximate(200.0 * 1_000 / 2_400), TokenSpeed.of(stats.speedMetrics))
         assertEquals(3_000, stats.promptTokens)
         assertEquals(600, stats.uncachedInputTokens)
         assertEquals(2_400, stats.cachedTokens)
