@@ -22,10 +22,10 @@ Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；�
 - 清单中的相对实现类由 AGP 以原 namespace 解析；CI 从实际 APK 检查所有本应用组件及语音 XML 的完整类名、包名派生 authority 和签名权限。固定 action / extra / IPC 方法名属于稳定协议，不随安装包名替换。
 - 改包名会创建独立应用，不自动继承旧包的数据、权限、默认助理或 LSPosed 启用状态。请先用应用已有备份 / 导出能力保留所需数据，再在新安装中导入和重新授权；本改动不自动安装、卸载或迁移设备数据。
 - 可共存安装不意味着可同时激活多个 LSPosed 模块；系统入口与无障碍保护的多模块运行未在本次迁移中验证。
-- fork 应用版本独立于上游和维护协议：本次准备 `versionName = 4.1.1`、`versionCode = 2026113002`。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.1.1.apk`。
+- fork 应用主版本号跟随上游 `defaultConfig` 的默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现（当前 `4.0.0+mod.1`）；`versionCode` 保持独立日期递增（当前 `2026113003`），只增不减。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.0.0+mod.1.apk`。
 
 ## 更新检查与签名发布
 
 - 更新入口按构建类型区分：Debug 打开 [fork Releases](https://github.com/HeartSprinkles/Eta/releases)，不做应用内检查；Release 将已安装版本与本 fork 最新公开正式版比较。页面和 API 地址均由 `.github/fork-maintenance.json` 的 `origin` 派生，不回退到上游。
-- Release 检查不包含草稿；HTTP 404 提示无可用更新，其他 HTTP、网络或响应错误仍提示检查失败。版本比较忽略两端合法的构建元数据（`+…`），按 SemVer 区分预发布与正式版。`AppUpdateCheckerTest` 检查构建类型路由、配置地址、响应及版本比较。
+- Release 检查不包含草稿；HTTP 404 提示无可用更新，其他 HTTP、网络或响应错误仍提示检查失败。版本比较按 SemVer 区分预发布与正式版；除 `+mod.<revision>` 外忽略两端合法构建元数据，双方都带 mod 序号时才按序号比较。`AppUpdateCheckerTest` 检查构建类型路由、配置地址、响应及版本比较。
 - 标签工作流在上传前用 `apksigner` 验证签名，再通过 `verify_apk.py io.github.mangi.etafork release --apk <签名 APK>` 对同一个文件校验实际包名、组件、签名权限和 authority；元数据或无签名 CI 夹具不能代替这一步。通过相关检查后仅创建草稿，正式发布由维护者手动执行。参见 [Fork 发版流程](UPSTREAM_SYNC.md#fork-发版)。
