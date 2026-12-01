@@ -130,6 +130,28 @@ class AppUpdateCheckerTest {
     }
 
     @Test
+    fun modRevisionRanksOnlyWhenBothSidesCarryIt() {
+        assertTrue(AppUpdateChecker.isNewer("4.0.0+mod.2", "4.0.0+mod.1"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.1", "4.0.0+mod.2"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.1", "4.0.0+mod.1"))
+        // 一方缺 mod 序号时，按 SemVer 忽略元数据，不误报更新。
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.1", "4.0.0+ci.9"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+ci.9", "4.0.0+mod.1"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.1", "4.0.0"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0", "4.0.0+mod.1"))
+        // 核心版本优先于 mod 序号。
+        assertTrue(AppUpdateChecker.isNewer("4.0.1+mod.1", "4.0.0+mod.9"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.9", "4.0.1+mod.1"))
+        // 正式版高于同核心预发布，无论 mod 序号。
+        assertTrue(AppUpdateChecker.isNewer("4.0.0+mod.1", "4.0.0-rc.10"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0-rc.10", "4.0.0+mod.1"))
+        // 非规范 mod 序号（前导零、非数字）忽略，不参与排序。
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.01", "4.0.0+mod.1"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.1", "4.0.0+mod.01"))
+        assertFalse(AppUpdateChecker.isNewer("4.0.0+mod.x", "4.0.0+mod.1"))
+    }
+
+    @Test
     fun prereleaseOrderFollowsSemVer() {
         val ascending = listOf(
             "1.0.0-0", "1.0.0-A", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta",

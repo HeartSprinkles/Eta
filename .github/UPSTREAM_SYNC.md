@@ -45,8 +45,8 @@ git push --force-with-lease="refs/heads/custom-main:$old_custom" origin custom-m
 
 ## Fork 发版
 
-- 在 `gradle/fork-debug.gradle` 更新 fork 应用的 `versionName`，并递增 `versionCode`；应用版本与维护工具版本独立，参见 [Fork 变更记录](FORK_CHANGELOG.md)。
-- 核对 Actions 验证的完整 SHA，并确认远端 `custom-main` 仍指向该 SHA；只从这个已验证的精确 SHA 创建与 `versionName` 一致的新标签（例如 `v4.1.0`），不用分支名或当前 `HEAD` 代替。旧 `v4.0.0` 标签及对应草稿原样保留，不重打标签或补发旧版。
+- 在 `gradle/fork-debug.gradle` 递增 `modRevision` 并递增 `versionCode`；`versionName` 由上游默认版本加 `+mod.<revision>` 派生，主版本号跟随上游。应用版本与维护工具版本独立，参见 [Fork 变更记录](FORK_CHANGELOG.md)。
+- 核对 Actions 验证的完整 SHA，并确认远端 `custom-main` 仍指向该 SHA；只从这个已验证的精确 SHA 创建与 `versionName` 一致的新标签（例如 `v4.0.0+mod.1`），不用分支名或当前 `HEAD` 代替。旧 `v4.0.0`、`v4.1.0` 标签及对应草稿原样保留，不重打标签或补发旧版。
 - 标签工作流在上传前验证同一个实际 Release APK 的签名与正式包名 `io.github.mangi.etafork`，并核对标签与 `versionName`。签名、APK 身份与版本校验以及 Lint、单元测试通过后，才会创建带 Release APK 的草稿，不会公开发布。维护者另行核对说明和附件后手动发布，草稿不进入应用更新源。
 
 ## 本地护栏与回滚
