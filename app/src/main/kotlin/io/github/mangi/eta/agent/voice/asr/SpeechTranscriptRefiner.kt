@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.voice.asr
 
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.privacy.privacyAwareProvider
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
@@ -30,7 +31,8 @@ import io.github.mangi.eta.agent.voice.audio.SpeechFailure
  */
 internal class SpeechTranscriptRefiner(
     private val loadConfig: suspend () -> AgentModelClient.ModelConfig? = RuntimeConfigRepository::currentRuntimeConfig,
-    private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
+    private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient =
+        { config -> privacyAwareProvider(ProviderClientFactory.getClient(config)) },
 ) {
     suspend fun refine(transcript: String): String {
         val input = transcript.trim()
