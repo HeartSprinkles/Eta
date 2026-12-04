@@ -16,4 +16,17 @@
     <string name="execution_bg_cmd_wake_view">查看原對話</string>
     <string name="execution_bg_cmd_wake_preview">近期訊息 · 唯讀</string>
     <string name="execution_bg_cmd_wake_preview_empty">沒有可預覽的文字訊息。</string>
+    <string name="privacy_masking_enabled">脫敏傳送至 AI 模型的文字</string>
+    <string name="privacy_masking_scope">在本機處理文字模型請求中偵測到的憑證。圖片和音訊原樣放行，不掃描。</string>
+    <string name="privacy_personal_enabled">脫敏常見個人資訊</string>
+    <string name="privacy_personal_scope">可選偵測電子郵件地址和中國大陸手機號碼。</string>
+    <string name="privacy_rules_title">文字隱私規則</string>
+    <string name="privacy_rules_summary">自訂詞、正規表示式、例外項和本機預覽</string>
+    <string name="privacy_terms_label">要脫敏的詞（每行一個）</string>
+    <string name="privacy_regex_label">自訂正規表示式（每行一個）</string>
+    <string name="privacy_allow_label">保持原樣的詞（每行一個）</string>
+    <string name="privacy_preview_input">本機預覽輸入（不會儲存）</string>
+    <string name="privacy_preview_action">預覽脫敏結果</string>
+    <string name="privacy_preview_hint">預覽只在本機處理，不會儲存。</string>
+    <string name="privacy_preview_failed">預覽失敗；沒有傳送請求。</string>
 </resources>

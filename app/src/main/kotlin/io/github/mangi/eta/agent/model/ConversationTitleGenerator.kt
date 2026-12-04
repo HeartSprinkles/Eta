@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.privacy.privacyAwareProvider
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.CancellationException
@@ -28,7 +29,7 @@ internal class ConversationTitleGenerator(
     private val loadConfig: suspend (String?) -> AgentModelClient.ModelConfig? =
         RuntimeConfigRepository::titleGeneratorConfig,
     private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient =
-        ProviderClientFactory::getClient,
+        { config -> privacyAwareProvider(ProviderClientFactory.getClient(config)) },
     private val timeoutMs: Long = TIMEOUT_MS,
 ) {
     suspend fun generate(

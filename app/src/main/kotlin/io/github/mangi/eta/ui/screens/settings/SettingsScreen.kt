@@ -9,6 +9,15 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -69,6 +78,9 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.voice.AssistantRoleHelper
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.privacy.PrivacyMaskingOptions
+import io.github.mangi.eta.agent.privacy.PrivacyMaskingSession
+import org.json.JSONArray
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.provider.BuiltinProviders
@@ -81,6 +93,7 @@ import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
@@ -93,8 +106,10 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.SecurityStatus
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -181,6 +196,7 @@ private fun SettingsPageContent(
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
     var checkingUpdate by remember { mutableStateOf(false) }
+    var showPrivacyMaskingSettings by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     var retainedUpdate by remember { mutableStateOf<AppLatestRelease?>(null) }
     if (availableUpdate != null) retainedUpdate = availableUpdate
@@ -451,6 +467,12 @@ private fun SettingsPageContent(
         title = stringResource(R.string.ui_set_up_7debf9),
         onBack = onBack,
         overlay = {
+            PrivacyMaskingSettingsDialog(
+                show = showPrivacyMaskingSettings,
+                prefs = agentPrefs,
+                context = context,
+                onDismiss = { showPrivacyMaskingSettings = false },
+            )
             if (independentReleasePageUrl != null) return@ScaffoldPage
             val activeUpdate = availableUpdate ?: retainedUpdate
             GlassDialog(
@@ -538,6 +560,30 @@ private fun SettingsPageContent(
                     key = Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
                     icon = Icons.Rounded.Compress,
                     history = enhancementHistory,
+                )
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.privacy_masking_enabled),
+                    summary = stringResource(R.string.privacy_masking_scope),
+                    key = Prefs.Keys.AGENT_PRIVACY_MASKING_ENABLED,
+                    icon = Icons.Rounded.Security,
+                    history = enhancementHistory,
+                )
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.privacy_personal_enabled),
+                    summary = stringResource(R.string.privacy_personal_scope),
+                    key = Prefs.Keys.AGENT_PRIVACY_PERSONAL_DATA_ENABLED,
+                    icon = Icons.Rounded.Security,
+                    history = enhancementHistory,
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.privacy_rules_title),
+                    summary = stringResource(R.string.privacy_rules_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Security) },
+                    onClick = { showPrivacyMaskingSettings = true },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.conversation_title_settings_title),
@@ -833,6 +879,115 @@ private fun SettingsPageContent(
                     onClick = { openUrl("https://github.com/Mangi-11/Eta") },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyMaskingSettingsDialog(
+    show: Boolean,
+    prefs: SharedPreferences?,
+    context: Context,
+    onDismiss: () -> Unit,
+) {
+    val rawTerms = prefs?.getString(Prefs.Keys.AGENT_PRIVACY_MASKING_TERMS_JSON, "[]").orEmpty()
+    val rawRegex = prefs?.getString(Prefs.Keys.AGENT_PRIVACY_MASKING_REGEX_JSON, "[]").orEmpty()
+    val rawAllow = prefs?.getString(Prefs.Keys.AGENT_PRIVACY_MASKING_ALLOW_JSON, "[]").orEmpty()
+    fun decode(raw: String): String = runCatching {
+        val array = JSONArray(raw)
+        List(array.length()) { array.getString(it) }.joinToString("\n")
+    }.getOrDefault("")
+    val terms = remember(prefs) { TextFieldState(decode(rawTerms)) }
+    val regex = remember(prefs) { TextFieldState(decode(rawRegex)) }
+    val allow = remember(prefs) { TextFieldState(decode(rawAllow)) }
+    val sample = remember { TextFieldState("") }
+    var preview by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val personalEnabled = runCatching {
+        prefs?.getBoolean(Prefs.Keys.AGENT_PRIVACY_PERSONAL_DATA_ENABLED, false) ?: false
+    }.getOrDefault(false)
+    GlassDialog(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
+        title = stringResource(R.string.privacy_rules_title),
+        summary = stringResource(R.string.privacy_masking_scope),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
+            GlassTextField(
+                state = terms,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 5),
+                label = stringResource(R.string.privacy_terms_label),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            GlassTextField(
+                state = regex,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 5),
+                label = stringResource(R.string.privacy_regex_label),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            GlassTextField(
+                state = allow,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 5),
+                label = stringResource(R.string.privacy_allow_label),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            GlassTextField(
+                state = sample,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 2, maxHeightInLines = 5),
+                label = stringResource(R.string.privacy_preview_input),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (preview.isNotBlank()) Text(preview, modifier = Modifier.padding(top = 8.dp))
+            if (error.isNotBlank()) Text(error, modifier = Modifier.padding(top = 8.dp), color = StatusError)
+            DialogActions(
+                confirmText = stringResource(R.string.action_save),
+                onCancel = onDismiss,
+                onConfirm = {
+                    val target = prefs
+                    if (target == null) {
+                        error = context.getString(R.string.settings_write_failed)
+                    } else {
+                        fun encode(state: TextFieldState) = JSONArray().apply {
+                            state.text.lines().map(String::trim).filter(String::isNotEmpty).forEach(::put)
+                        }.toString()
+                        val saved = runCatching {
+                            target.edit()
+                                .putString(Prefs.Keys.AGENT_PRIVACY_MASKING_TERMS_JSON, encode(terms))
+                                .putString(Prefs.Keys.AGENT_PRIVACY_MASKING_REGEX_JSON, encode(regex))
+                                .putString(Prefs.Keys.AGENT_PRIVACY_MASKING_ALLOW_JSON, encode(allow))
+                                .commit()
+                        }.getOrDefault(false)
+                        if (saved) onDismiss() else error = context.getString(R.string.settings_write_failed)
+                    }
+                },
+            )
+            TextButton(
+                text = stringResource(R.string.privacy_preview_action),
+                onClick = {
+                    try {
+                        val session = PrivacyMaskingSession("local-preview")
+                        val result = session.redactText(
+                            sample.text.toString(),
+                            PrivacyMaskingOptions(
+                                credentialsEnabled = true,
+                                personalDataEnabled = personalEnabled,
+                                customTerms = terms.text.lines().map(String::trim).filter(String::isNotEmpty),
+                                customRegexes = regex.text.lines().map(String::trim).filter(String::isNotEmpty),
+                                allowTerms = allow.text.lines().map(String::trim).filter(String::isNotEmpty),
+                            ),
+                        )
+                        preview = result.text
+                        error = ""
+                    } catch (failure: Exception) {
+                        preview = ""
+                        error = failure.message ?: context.getString(R.string.privacy_preview_failed)
+                    }
+                },
+            )
         }
     }
 }

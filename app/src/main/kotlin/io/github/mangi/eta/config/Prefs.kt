@@ -46,6 +46,11 @@ internal object Prefs {
         const val AGENT_THINKING_ENABLED = "agent_thinking_enabled"
         const val AGENT_DEFAULT_REASONING_EFFORT = "agent_default_reasoning_effort"
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
+        const val AGENT_PRIVACY_MASKING_ENABLED = "agent_privacy_masking_enabled"
+        const val AGENT_PRIVACY_PERSONAL_DATA_ENABLED = "agent_privacy_personal_data_enabled"
+        const val AGENT_PRIVACY_MASKING_TERMS_JSON = "agent_privacy_masking_terms_json"
+        const val AGENT_PRIVACY_MASKING_REGEX_JSON = "agent_privacy_masking_regex_json"
+        const val AGENT_PRIVACY_MASKING_ALLOW_JSON = "agent_privacy_masking_allow_json"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
         const val AGENT_VIRTUAL_DISPLAY_ENABLED = "agent_virtual_display_enabled"
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
@@ -65,6 +70,8 @@ internal object Prefs {
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS to true,
             AGENT_THINKING_ENABLED to true,
             AGENT_AUTO_COMPACTION_ENABLED to true,
+            AGENT_PRIVACY_MASKING_ENABLED to true,
+            AGENT_PRIVACY_PERSONAL_DATA_ENABLED to false,
             AGENT_SUBAGENT_ENABLED to true,
             AGENT_VIRTUAL_DISPLAY_ENABLED to true,
             AGENT_KEEP_SCREEN_ON_ENABLED to true,
@@ -79,6 +86,8 @@ internal object Prefs {
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
             AGENT_THINKING_ENABLED,
             AGENT_AUTO_COMPACTION_ENABLED,
+            AGENT_PRIVACY_MASKING_ENABLED,
+            AGENT_PRIVACY_PERSONAL_DATA_ENABLED,
             AGENT_SUBAGENT_ENABLED,
             AGENT_VIRTUAL_DISPLAY_ENABLED,
             AGENT_KEEP_SCREEN_ON_ENABLED,
