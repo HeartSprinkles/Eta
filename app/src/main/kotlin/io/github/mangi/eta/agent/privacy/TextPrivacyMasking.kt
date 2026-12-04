@@ -277,9 +277,13 @@ class PrivacyMaskingSession(
         private const val TOKEN_SUFFIX = "}}"
         private const val CUSTOM_TYPE = "CUSTOM"
 
-        private val TOKEN = Pattern.compile("\\{\\{ETA_[A-Z0-9_]+_[0-9a-f]{32}}}")
+        /**
+         * Android 的 java.util.regex 由 ICU 实现，字面量 `}` 必须转义；
+         * 而 JVM 单测允许裸 `}`，因此这里必须显式写成 `\}`。
+         */
+        private val TOKEN = Pattern.compile("\\{\\{ETA_[A-Z0-9_]+_[0-9a-f]{32}\\}\\}")
         private val BACK_REFERENCE = Regex("\\\\[1-9]")
-        private val BOUNDED_QUANTIFIER = Regex("\\{\\d+(?:,\\d*)?}")
+        private val BOUNDED_QUANTIFIER = Regex("\\{\\d+(?:,\\d*)?\\}")
         private val FORBIDDEN_REGEX_CHARS = setOf('*', '+', '?', '(', ')', '|')
 
         /** 供应商签名/不透明状态字段：不得改写，只能整段放行或拒绝发送。 */
