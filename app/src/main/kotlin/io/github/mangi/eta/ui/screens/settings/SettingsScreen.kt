@@ -78,6 +78,7 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.voice.AssistantRoleHelper
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.privacy.PrivacyMaskingDryRun
 import io.github.mangi.eta.agent.privacy.PrivacyMaskingOptions
 import io.github.mangi.eta.agent.privacy.PrivacyMaskingSession
 import org.json.JSONArray
@@ -100,6 +101,7 @@ import io.github.mangi.eta.ui.navigation.AppRoute
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
@@ -965,6 +967,32 @@ private fun PrivacyMaskingSettingsDialog(
                     }
                 },
             )
+            if (BuildConfig.DEBUG) {
+                TextButton(
+                    text = "生成 wire 预览（Debug）",
+                    onClick = {
+                        try {
+                            val config = runBlocking { RuntimeConfigRepository.currentRuntimeConfig() }
+                            val report = PrivacyMaskingDryRun.buildReport(
+                                config = config,
+                                sample = sample.text.toString(),
+                                options = PrivacyMaskingOptions(
+                                    credentialsEnabled = true,
+                                    personalDataEnabled = personalEnabled,
+                                    customTerms = terms.text.lines().map(String::trim).filter(String::isNotEmpty),
+                                    customRegexes = regex.text.lines().map(String::trim).filter(String::isNotEmpty),
+                                    allowTerms = allow.text.lines().map(String::trim).filter(String::isNotEmpty),
+                                ),
+                            )
+                            preview = report.note + "\n\n" + report.wireJson
+                            error = ""
+                        } catch (failure: Exception) {
+                            preview = ""
+                            error = failure.message ?: context.getString(R.string.privacy_preview_failed)
+                        }
+                    },
+                )
+            }
             TextButton(
                 text = stringResource(R.string.privacy_preview_action),
                 onClick = {

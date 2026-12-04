@@ -9,7 +9,6 @@ import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.config.Prefs
-import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,7 +32,7 @@ internal class PrivacyMaskingProviderClient(
         if (!options.enabled) return delegate.complete(request, runController, onEvent)
 
         val masking = sessionFor(request.sessionId)
-        val protectedRequest = protectRequest(request, masking, options.masking)
+        val protectedRequest = PrivacyMaskingRequestProtector.protect(request, masking, options.masking)
         val restorer = PrivacyStreamRestorer(masking)
         val openBlocks = linkedMapOf<String, Pair<AssistantBlockKind, Int>>()
 
@@ -81,40 +80,6 @@ internal class PrivacyMaskingProviderClient(
             throw PrivacyMaskingException("模型响应包含无法还原的脱敏占位符，已拒绝本次响应")
         }
         return ProviderResponse(restored)
-    }
-
-    private fun protectRequest(
-        request: ProviderRequest,
-        masking: PrivacyMaskingSession,
-        options: PrivacyMaskingOptions,
-    ): ProviderRequest {
-        val effective = request.copy(config = request.effectiveConfig, tools = request.effectiveTools)
-        val safeMessages = masking.redactJson(effective.messages, options) as? JSONArray
-            ?: throw PrivacyMaskingException("无法脱敏请求消息，请求未发送")
-        val safeTools = masking.redactJson(effective.tools, options) as? JSONArray
-            ?: throw PrivacyMaskingException("无法脱敏工具定义，请求未发送")
-
-        val config = effective.config
-        val safeExtraBody = if (config.extraBodyJson.isBlank()) {
-            config.extraBodyJson
-        } else {
-            val masked = masking.redactText(config.extraBodyJson, options).text
-            runCatching { JSONObject(masked) }
-                .getOrElse { throw PrivacyMaskingException("自定义请求体脱敏后不再是合法 JSON，请求未发送", it) }
-            masked
-        }
-        val safeCustomBody = config.customBody.map { body ->
-            val maskedText = masking.redactText(body.value.toString(), options).text
-            val element = runCatching { Json.parseToJsonElement(maskedText) }
-                .getOrElse { throw PrivacyMaskingException("自定义字段脱敏后不再是合法 JSON，请求未发送", it) }
-            body.copy(value = element)
-        }
-
-        return effective.copy(
-            config = config.copy(extraBodyJson = safeExtraBody, customBody = safeCustomBody),
-            messages = safeMessages,
-            tools = safeTools,
-        )
     }
 
     private fun restoreText(value: String, masking: PrivacyMaskingSession): String {
