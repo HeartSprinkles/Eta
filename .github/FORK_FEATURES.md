@@ -9,12 +9,15 @@
 | 正式 / Debug 安装身份均独立于上游，三者可共存安装 | `core/ForkPackageIdentity.kt`、`gradle/fork-debug.gradle`；清单权限、authority 与安装包标识同步；自身画布路由与 ColorOS 后台设置使用实际包名 | `ForkComponentIdentityTest`、`AssistantBindingTest`、`CanvasRoutingPolicyTest`、`EntrySurfaceGuardTest`；实际 Debug / Release APK 权限、authority、组件类名验证 |
 | 只有用户点按完成通知的「继续处理」，才按明确的 `job_id` 向原会话提交纯文本；不消费草稿或附件，不自动读取或附带日志。确认未受理时可再点按，投递结果不明时不盲目重发 | `agent/terminal/TerminalJobWakePrompt.kt`、`BackgroundCommandNotification.kt`；`ui/state/AgentAppState.kt` 负责独立提交 | `TerminalJobWakePromptTest`、`MainActivityLaunchRequestsTest`、`AgentAppStateTerminalJobWakeTest`：任务与会话绑定、草稿隔离、重试与去重 |
 | tok/s 按请求配对输出 token 与客户端内容到达时间，不是服务端解码速度；混合口径或缺少可靠到达窗口时，以配对的端到端吞吐显示 `≈`，无可靠配对则不显示 | `agent/model/ModelRequestTiming.kt`、`TurnMetricsAccumulator.kt`；`ui/model/TokenSpeed.kt` | `ModelRequestTimingTest`、`TokenSpeedTest`：到达窗口、混合请求与缺失数据的降级 |
+| 所有发往模型的文本请求在序列化前做本地可逆脱敏：凭据替换为每会话不透明占位符，响应与流式增量在本地还原；协议字段与图片／音频载荷不扫描，签名绑定内容不可改写时拒绝发送而不是明文外发 | `agent\/privacy\/TextPrivacyMasking.kt`（检测、占位符、JSON 遍历、流式还原）、`agent\/privacy\/PrivacyMaskingProviderClient.kt`（Provider 边界与会话映射表）；在 `AgentModelClient`、`ConversationTitleGenerator`、`SpeechTranscriptRefiner` 的 provider 默认值处接入 | `TextPrivacyMaskingTest`：凭据稳定映射与还原、个人信息开关与例外、有界正则拒绝不安全模式、JSON 结构／媒体保留、签名内容拒绝、跨增量占位符拼接、未知占位符与 `clear()` |
 
 Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；对应测试在 `app/src/test/kotlin/io/github/mangi/eta/`。
 
 ## 配置与 namespace 边界
 
 - 翻译资源放在各语言目录的 `fork_strings.xml`，不修改上游默认 `strings.xml`，也不定义重复同名资源期待文件顺序覆盖。
+- 文本脱敏只覆盖模型推理请求的文本内容。图片、音频等媒体载荷按设计原样放行；生图提示词、TTS 朗读文本、语音识别上传等独立通道尚未接入该边界，属于后续增量，不应被描述为「全部请求已脱敏」。
+- 占位符映射只在进程内存中；不持久化、不导出、不写日志。进程重启或会话清理后旧占位符无法还原，响应中出现无法还原的占位符会被判为可疑并拒绝。
 - 安装身份和 fork 应用版本由外置 `gradle/fork-debug.gradle` 的 `finalizeDsl` 在上游 `defaultConfig` 后覆盖；Release 为 `io.github.mangi.etafork`，默认 Debug 为 `io.github.mangi.etafork.debug`。上游 `app/build.gradle.kts` 与 `namespace` 保持不变。
 - 现有 `-Peta.applicationIdSuffix=.debug` 保持兼容。省略此属性默认 `.debug`；显式空值 `-Peta.applicationIdSuffix=` 仅用于 CI 的正式包名 Debug 测试夹具，不代表可分发的正式 Release。非空值必须是合法点前缀包名后缀，空白或非法值直接失败；此属性不影响 Release。
 - CI 的 `standard` 变体使用空后缀验证正式安装身份的 Debug 单测 / Lint / APK，同时构建并校验真正的无签名 Release APK；`isolated` 不传属性验证默认 Debug，并检查显式 `.debug` 兼容性。标准测试产物不能冒充签名正式版；候选验证不读取签名 Secrets。
