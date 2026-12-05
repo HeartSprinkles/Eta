@@ -140,7 +140,11 @@ class AgentAppStateConversationLoadingTest {
         val state = AgentAppState(context, scope)
 
         repeat(10) { state.loadEarlierMessages() }
-        awaitCondition { !state.isLoadingEarlierMessages }
+        awaitCondition {
+            !state.isLoadingEarlierMessages &&
+                state.homeState.messages.size == 256 &&
+                state.homeState.messages.firstOrNull()?.id == "first-344"
+        }
 
         assertEquals(256, state.homeState.messages.size)
         assertEquals(256, state.homeState.messages.map { it.id }.distinct().size)
