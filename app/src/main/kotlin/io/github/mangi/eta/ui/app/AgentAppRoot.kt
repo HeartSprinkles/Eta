@@ -56,6 +56,7 @@ import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.TerminalJobWakeRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
+import io.github.mangi.eta.ui.screens.settings.PrivacyMaskingScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
@@ -785,6 +786,12 @@ fun AgentAppRoot(
                         SettingsScreen(
                             context = context,
                             onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute
+                        )
+                    }
+                    entry<AppRoute.PrivacyMasking>(swipeDismiss = activeSwipeDismiss) {
+                        PrivacyMaskingScreen(
+                            context = context,
                             onBack = ::popRoute
                         )
                     }
