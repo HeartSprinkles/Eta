@@ -2,7 +2,7 @@ package io.github.mangi.eta.config
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.test.core.app.ApplicationProvider
+import org.robolectric.RuntimeEnvironment
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +27,7 @@ class PrivacyMaskingPrefsTest {
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = RuntimeEnvironment.getApplication() as Context
         prefs = context.getSharedPreferences("privacy_prefs_test", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
     }
