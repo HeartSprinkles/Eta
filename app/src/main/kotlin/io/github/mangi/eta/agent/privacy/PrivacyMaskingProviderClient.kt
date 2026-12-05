@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,12 +23,17 @@ import org.json.JSONObject
  *
  * 在具体 Provider 组装协议请求之前改写文本内容，并在响应进入本地逻辑之前还原占位符。
  * 认证头、模型名、工具名等协议材料保持不变；图片和音频载荷不扫描。
+ *
+ * 每次请求都会在 `try/finally` 中调用 [forgetPrivacySessionLifecycle]：无论正常完成、异常、
+ * 取消、超时、未解析占位符、签名内容拒绝还是 Provider 侧异常，会话内存映射都会被清理，
+ * 保证原值不残留在进程内存里。清理前先做诊断日志（仅 Debug）。
  */
 internal class PrivacyMaskingProviderClient(
     private val delegate: AgentProviderClient,
     private val preferences: SharedPreferences?,
     private val context: Context? = null,
     private val recordScope: CoroutineScope? = null,
+    private val forgetSession: (String) -> Unit = ::forgetPrivacySessionLifecycle,
 ) : AgentProviderClient by delegate {
 
     override fun complete(
@@ -38,68 +44,93 @@ internal class PrivacyMaskingProviderClient(
         val options = loadOptions(preferences)
         if (!options.enabled) return delegate.complete(request, runController, onEvent)
 
-        val masking = sessionFor(request.sessionId)
+        val sessionId = request.sessionId
         val purpose = request.purpose.toPrivacyMaskingPurpose()
+        // 目标会话若与上次不同，说明本次请求换到了另一个会话，先清掉旧未汇总的映射。
+        PrivacyMaskingSessionRegistry.retainOnly(sessionId)
+        val masking = sessionFor(sessionId)
         var report: PrivacyMaskingReport? = null
-        val protectedRequest: ProviderRequest = try {
-            PrivacyMaskingRequestProtector.protect(request, masking, options.masking, onReport = { report = it })
-        } catch (failure: Throwable) {
-            record(request, purpose, outcomeFor(failure), report)
-            throw failure
-        }
-
-        val restorer = PrivacyStreamRestorer(masking)
-        val openBlocks = linkedMapOf<String, Pair<AssistantBlockKind, Int>>()
-        val response = try {
-            delegate.complete(protectedRequest, runController) { event ->
-                val forwarded = when (event) {
-                    is ProviderEvent.BlockStart -> {
-                        openBlocks[blockKey(event.kind, event.index)] = event.kind to event.index
-                        event
-                    }
-                    is ProviderEvent.BlockDelta -> {
-                        val restored = restorer.feed(blockKey(event.kind, event.index), event.delta)
-                        if (restored.isEmpty()) null else event.copy(delta = restored)
-                    }
-                    is ProviderEvent.BlockEnd -> {
-                        val key = blockKey(event.kind, event.index)
-                        val pending = restorer.finish(key)
-                        if (pending.isNotEmpty()) {
-                            onEvent(ProviderEvent.BlockDelta(event.kind, event.index, pending))
-                        }
-                        openBlocks.remove(key)
-                        event.copy(content = restoreText(event.content, masking))
-                    }
-                    is ProviderEvent.Completed -> {
-                        openBlocks.values.toList().forEach { (kind, index) ->
-                            val pending = restorer.finish(blockKey(kind, index))
-                            if (pending.isNotEmpty()) {
-                                onEvent(ProviderEvent.BlockDelta(kind, index, pending))
-                            }
-                        }
-                        openBlocks.clear()
-                        event
-                    }
-                    else -> event
-                }
-                if (forwarded != null) onEvent(forwarded)
+        var cleanupReason = PrivacyMaskingCleanupReason.COMPLETED
+        try {
+            val protectedRequest: ProviderRequest = try {
+                PrivacyMaskingRequestProtector.protect(request, masking, options.masking, onReport = { report = it })
+            } catch (failure: Throwable) {
+                cleanupReason = cleanupReasonFor(failure)
+                record(request, purpose, outcomeFor(failure), report)
+                throw failure
             }
-        } catch (failure: Throwable) {
-            record(request, purpose, outcomeFor(failure), report)
-            throw failure
-        }
 
-        val restored = masking.restoreJson(response.assistantMessage) as? JSONObject
-        if (restored == null) {
-            record(request, purpose, PrivacyMaskingOutcome.UNRESOLVED_TOKEN, report)
-            throw PrivacyMaskingException("模型响应无法还原为 JSON 对象，已拒绝本次响应")
+            val restorer = PrivacyStreamRestorer(masking)
+            val openBlocks = linkedMapOf<String, Pair<AssistantBlockKind, Int>>()
+            val response = try {
+                delegate.complete(protectedRequest, runController) { event ->
+                    val forwarded = when (event) {
+                        is ProviderEvent.BlockStart -> {
+                            openBlocks[blockKey(event.kind, event.index)] = event.kind to event.index
+                            event
+                        }
+                        is ProviderEvent.BlockDelta -> {
+                            val restored = restorer.feed(blockKey(event.kind, event.index), event.delta)
+                            if (restored.isEmpty()) null else event.copy(delta = restored)
+                        }
+                        is ProviderEvent.BlockEnd -> {
+                            val key = blockKey(event.kind, event.index)
+                            val pending = restorer.finish(key)
+                            if (pending.isNotEmpty()) {
+                                onEvent(ProviderEvent.BlockDelta(event.kind, event.index, pending))
+                            }
+                            openBlocks.remove(key)
+                            event.copy(content = restoreText(event.content, masking))
+                        }
+                        is ProviderEvent.Completed -> {
+                            openBlocks.values.toList().forEach { (kind, index) ->
+                                val pending = restorer.finish(blockKey(kind, index))
+                                if (pending.isNotEmpty()) {
+                                    onEvent(ProviderEvent.BlockDelta(kind, index, pending))
+                                }
+                            }
+                            openBlocks.clear()
+                            event
+                        }
+                        else -> event
+                    }
+                    if (forwarded != null) onEvent(forwarded)
+                }
+            } catch (failure: Throwable) {
+                cleanupReason = cleanupReasonFor(failure)
+                // 异常/取消路径也要丢弃流式缓冲里残留的半个占位符，避免泄漏会话态。
+                restorer.clearAll()
+                openBlocks.clear()
+                record(request, purpose, outcomeFor(failure), report)
+                throw failure
+            }
+
+            val restored = masking.restoreJson(response.assistantMessage) as? JSONObject
+            if (restored == null) {
+                cleanupReason = PrivacyMaskingCleanupReason.UNRESOLVED_TOKEN
+                record(request, purpose, PrivacyMaskingOutcome.UNRESOLVED_TOKEN, report)
+                throw PrivacyMaskingException("模型响应无法还原为 JSON 对象，已拒绝本次响应")
+            }
+            if (containsUnresolvedToken(restored, masking)) {
+                cleanupReason = PrivacyMaskingCleanupReason.UNRESOLVED_TOKEN
+                record(request, purpose, PrivacyMaskingOutcome.UNRESOLVED_TOKEN, report)
+                throw PrivacyMaskingException("模型响应包含无法还原的脱敏占位符，已拒绝本次响应")
+            }
+            record(request, purpose, PrivacyMaskingOutcome.MASKED, report)
+            return ProviderResponse(restored)
+        } catch (failure: Throwable) {
+            // 兜底：任何未被内层分支标定的清理原因（例如签名拒绝、配置错误）在此归因。
+            if (cleanupReason == PrivacyMaskingCleanupReason.COMPLETED) {
+                cleanupReason = cleanupReasonFor(failure)
+            }
+            throw failure
+        } finally {
+            // 统一清理：完成/异常/取消/超时/替换/未解析/签名拒绝，所有出口都走到这里。
+            PrivacyMaskingDiagnostics.onSessionCleanup(cleanupReason)
+            masking.clear()
+            forgetSession(sessionId)
+            PrivacyMaskingSessionRegistry.release(sessionId)
         }
-        if (containsUnresolvedToken(restored, masking)) {
-            record(request, purpose, PrivacyMaskingOutcome.UNRESOLVED_TOKEN, report)
-            throw PrivacyMaskingException("模型响应包含无法还原的脱敏占位符，已拒绝本次响应")
-        }
-        record(request, purpose, PrivacyMaskingOutcome.MASKED, report)
-        return ProviderResponse(restored)
     }
 
     private fun outcomeFor(failure: Throwable): PrivacyMaskingOutcome = when (failure) {
@@ -113,6 +144,20 @@ internal class PrivacyMaskingProviderClient(
             }
         }
         else -> PrivacyMaskingOutcome.REQUEST_FAILED
+    }
+
+    private fun cleanupReasonFor(failure: Throwable): PrivacyMaskingCleanupReason = when (failure) {
+        is kotlinx.coroutines.TimeoutCancellationException -> PrivacyMaskingCleanupReason.TIMEOUT
+        is CancellationException -> PrivacyMaskingCleanupReason.CANCELLED
+        is PrivacyMaskingException -> {
+            val text = failure.message.orEmpty()
+            when {
+                "签名" in text -> PrivacyMaskingCleanupReason.REJECTED_SIGNED_CONTENT
+                "占位符" in text -> PrivacyMaskingCleanupReason.UNRESOLVED_TOKEN
+                else -> PrivacyMaskingCleanupReason.FAILED
+            }
+        }
+        else -> PrivacyMaskingCleanupReason.FAILED
     }
 
     /**
@@ -247,6 +292,55 @@ private object PrivacyMaskingSessions {
     }
 }
 
+/**
+ * 记录本进程内曾经因脱敏请求而活跃的会话 ID，供 Provider 侧在被替换时主动清理。
+ *
+ * 这是一层"活跃会话上限"式的簿记，只保存 session key（不保存任何原值），
+ * 与 [PrivacyMaskingSessions] 的映射表相互独立。真正清理映射的入口始终是
+ * [forgetPrivacySessionLifecycle] / [forgetPrivacyMaskingSession]。
+ */
+internal object PrivacyMaskingSessionRegistry {
+    private val active = LinkedHashMap<String, Unit>(16, 0.75f, true)
+
+    @Synchronized
+    fun markActive(sessionId: String) {
+        active.remove(sessionId)
+        active[sessionId] = Unit
+    }
+
+    /** 当请求换到另一个 session 时，把此前活跃但未清理的会话统一 forget。 */
+    @Synchronized
+    fun retainOnly(sessionId: String) {
+        val stale = active.keys.filter { it != sessionId }
+        stale.forEach { forgetPrivacySessionLifecycle(it) }
+        active.clear()
+        active[sessionId] = Unit
+    }
+
+    @Synchronized
+    fun release(sessionId: String) {
+        active.remove(sessionId)
+    }
+
+    @Synchronized
+    fun activeCount(): Int = active.size
+
+    @Synchronized
+    fun clearAll() {
+        active.clear()
+    }
+}
+
+/**
+ * 会话生命周期的唯一清理入口：清空该会话的内存占位符映射，并释放活跃登记。
+ *
+ * 供 Provider 完成/异常/取消/超时/替换各路径、以及会话被删除时调用。
+ */
+internal fun forgetPrivacySessionLifecycle(sessionId: String) {
+    PrivacyMaskingSessions.clear(sessionId)
+    PrivacyMaskingSessionRegistry.release(sessionId)
+}
+
 internal fun privacyAwareProvider(
     delegate: AgentProviderClient,
     preferences: SharedPreferences? = Prefs.localAgentPreferences(),
@@ -257,4 +351,5 @@ internal fun privacyAwareProvider(
 /** 会话被删除时丢弃其内存映射，避免残留原值。 */
 internal fun forgetPrivacyMaskingSession(sessionId: String) {
     PrivacyMaskingSessions.clear(sessionId)
+    PrivacyMaskingSessionRegistry.release(sessionId)
 }

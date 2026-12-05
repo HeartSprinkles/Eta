@@ -384,6 +384,23 @@ class PrivacyStreamRestorer(private val session: PrivacyMaskingSession) {
         return session.restoreText(buffer.toString())
     }
 
+    /**
+     * 异常 / 取消 / 超时路径的统一收尾：把仍在缓冲中的残余文本（可能含半个占位符）
+     * 全部冲刷出来并清空缓冲，确保会话态不残留在 restorer 实例里。
+     *
+     * 返回值仅为残留片段，调用方可丢弃；此方法本身不写日志、不碰原文以外的状态。
+     */
+    @Synchronized
+    fun clearAll(): Map<String, String> {
+        if (pending.isEmpty()) return emptyMap()
+        val drained = LinkedHashMap<String, String>(pending.size)
+        for ((key, buffer) in pending) {
+            if (buffer.isNotEmpty()) drained[key] = session.restoreText(buffer.toString())
+        }
+        pending.clear()
+        return drained
+    }
+
     /** 保留可能仍在增长的部分占位符，其余立即输出。 */
     private fun readyPrefixLength(text: String): Int {
         val marker = text.lastIndexOf(TOKEN_PREFIX)
