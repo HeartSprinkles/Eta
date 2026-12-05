@@ -43,6 +43,7 @@ internal object PrivacyMaskingDryRun {
             sessionId = sessionId,
             purpose = ProviderRequestPurpose.CHAT,
         )
+        // DryRun 明确不传 onReport、不触碰 PrivacyMaskingRecordRepository，因此绝不写记录。
         val masked = PrivacyMaskingRequestProtector.protect(
             request = request,
             masking = PrivacyMaskingSession(sessionId),
