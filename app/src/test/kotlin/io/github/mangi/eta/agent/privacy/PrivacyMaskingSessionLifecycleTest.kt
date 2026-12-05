@@ -13,7 +13,9 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
@@ -23,6 +25,19 @@ import kotlin.coroutines.cancellation.CancellationException
  * 七条路径都必须触发 forgetPrivacyMaskingSession（通过注入的 forgetSession 探针计数）。
  */
 class PrivacyMaskingSessionLifecycleTest {
+
+    private var previousSink: PrivacyMaskingDiagnostics.Sink? = null
+
+    @Before
+    fun installNoopSink() {
+        // 避免 android.util.Log 未 mock：注入只进内存的 endpoint。
+        previousSink = PrivacyMaskingDiagnostics.installSinkForTest { }
+    }
+
+    @After
+    fun restoreSink() {
+        previousSink?.let { PrivacyMaskingDiagnostics.restoreSink(it) }
+    }
 
     private fun config() = AgentModelClient.ModelConfig(
         baseUrl = "https://example.invalid",

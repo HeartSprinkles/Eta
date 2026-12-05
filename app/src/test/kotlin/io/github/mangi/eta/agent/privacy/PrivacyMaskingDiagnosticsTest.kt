@@ -1,22 +1,34 @@
 package io.github.mangi.eta.agent.privacy
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
- * 诊断日志的行为断言。
- *
- * 测试运行在 Debug 构建下（BuildConfig.DEBUG=true，单元测试默认开启 debuggable），
- * 因此这里重点断言「允许写入的诊断内容不含任何原文/凭据/完整 session id」这一红线；
- * Release 无需日志的保证由 [BuildConfig.DEBUG] 编译门禁 + 源码审查覆盖（见 README 说明）。
+ * 诊断日志的行为断言：Debug 下生成的日志事件只含枚举/计数，绝不含原文与凭据；
+ * 无任何替换时 onRequest 不产出；onFailure 只记录异常类型名。
  */
 class PrivacyMaskingDiagnosticsTest {
 
+    private val events = mutableListOf<String>()
+    private var previousSink: PrivacyMaskingDiagnostics.Sink? = null
+
+    @Before
+    fun installCapturingSink() {
+        events.clear()
+        previousSink = PrivacyMaskingDiagnostics.installSinkForTest { events.add(it) }
+    }
+
+    @After
+    fun restoreSink() {
+        previousSink?.let { PrivacyMaskingDiagnostics.restoreSink(it) }
+    }
+
     @Test
     fun cleanupReasonEnumCoversAllLifecyclePaths() {
-        // 生命周期测试要求的 7 条路径均有对应原因：
         val names = PrivacyMaskingCleanupReason.values().map { it.name }
         listOf(
             "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT",
@@ -25,9 +37,7 @@ class PrivacyMaskingDiagnosticsTest {
     }
 
     @Test
-    fun diagnosticsMessageNeverCarriesRawValues() {
-        // 用一段含哨兵凭据的报告调用诊断，确认没有任何路径把原文写出来。
-        val sentinel = "sk-live-DIAGNOSTIC-SENTINEL-0001"
+    fun requestEventCarriesOnlyEnumsAndCounts() {
         val report = PrivacyMaskingReport(
             totalReplacements = 2,
             countsByCategory = linkedMapOf(
@@ -35,13 +45,38 @@ class PrivacyMaskingDiagnosticsTest {
                 PrivacyMaskingCategory.EMAIL to 1,
             ),
         )
-        // 只校验 report 本身只含枚举名与计数，不含原文（Diagnostics 仅序列化 report 字段）。
-        val rendered = report.countsByCategory.entries
-            .sortedBy { it.key.name }
-            .joinToString(",") { "${it.key.name}:${it.value}" }
-        assertEquals("API_KEY:1,EMAIL:1", rendered)
-        assertFalse(rendered.contains(sentinel))
-        assertFalse(rendered.contains("sk-"))
-        assertFalse(rendered.contains("@"))
+        PrivacyMaskingDiagnostics.onRequest(PrivacyMaskingPurpose.CHAT, report)
+        assertEquals(1, events.size)
+        assertEquals("privacy request=CHAT categories=API_KEY:1,EMAIL:1", events.first())
+        assertFalse(events.first().contains("sk-"))
+        assertFalse(events.first().contains("@"))
+    }
+
+    @Test
+    fun emptyReportProducesNoRequestEvent() {
+        PrivacyMaskingDiagnostics.onRequest(
+            PrivacyMaskingPurpose.CHAT,
+            PrivacyMaskingReport(0, emptyMap()),
+        )
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun resultAndCleanupEventsCarryReasonNamesOnly() {
+        PrivacyMaskingDiagnostics.onResult(PrivacyMaskingOutcome.MASKED)
+        PrivacyMaskingDiagnostics.onSessionCleanup(PrivacyMaskingCleanupReason.COMPLETED)
+        assertEquals(
+            listOf("privacy result=MASKED", "privacy session_cleanup reason=COMPLETED"),
+            events,
+        )
+    }
+
+    @Test
+    fun failureEventCarriesOnlyTypeName() {
+        PrivacyMaskingDiagnostics.onFailure(IllegalStateException("secret sk-live-ABC123 raw payload"))
+        assertEquals(1, events.size)
+        assertEquals("privacy failure type=IllegalStateException", events.first())
+        assertFalse(events.first().contains("sk-live"))
+        assertFalse(events.first().contains("secret"))
     }
 }
