@@ -1,7 +1,9 @@
 package io.github.mangi.eta.agent.privacy
 
+import android.content.Context
 import android.content.SharedPreferences
 import java.util.LinkedHashMap
+import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
@@ -21,6 +23,7 @@ import org.json.JSONObject
 internal class PrivacyMaskingProviderClient(
     private val delegate: AgentProviderClient,
     private val preferences: SharedPreferences?,
+    private val context: Context? = null,
 ) : AgentProviderClient by delegate {
 
     override fun complete(
@@ -32,54 +35,107 @@ internal class PrivacyMaskingProviderClient(
         if (!options.enabled) return delegate.complete(request, runController, onEvent)
 
         val masking = sessionFor(request.sessionId)
-        val protectedRequest = PrivacyMaskingRequestProtector.protect(request, masking, options.masking)
+        val purpose = request.purpose.toPrivacyMaskingPurpose()
+        var report: PrivacyMaskingReport? = null
+        val protectedRequest: ProviderRequest = try {
+            PrivacyMaskingRequestProtector.protect(request, masking, options.masking, onReport = { report = it })
+        } catch (failure: Throwable) {
+            record(request, purpose, outcomeFor(failure), report)
+            throw failure
+        }
+
         val restorer = PrivacyStreamRestorer(masking)
         val openBlocks = linkedMapOf<String, Pair<AssistantBlockKind, Int>>()
-
-        val response = delegate.complete(protectedRequest, runController) { event ->
-            val forwarded = when (event) {
-                is ProviderEvent.BlockStart -> {
-                    openBlocks[blockKey(event.kind, event.index)] = event.kind to event.index
-                    event
-                }
-                is ProviderEvent.BlockDelta -> {
-                    val restored = restorer.feed(blockKey(event.kind, event.index), event.delta)
-                    if (restored.isEmpty()) {
-                        null
-                    } else {
-                        event.copy(delta = restored)
+        val response = try {
+            delegate.complete(protectedRequest, runController) { event ->
+                val forwarded = when (event) {
+                    is ProviderEvent.BlockStart -> {
+                        openBlocks[blockKey(event.kind, event.index)] = event.kind to event.index
+                        event
                     }
-                }
-                is ProviderEvent.BlockEnd -> {
-                    val key = blockKey(event.kind, event.index)
-                    val pending = restorer.finish(key)
-                    if (pending.isNotEmpty()) {
-                        onEvent(ProviderEvent.BlockDelta(event.kind, event.index, pending))
+                    is ProviderEvent.BlockDelta -> {
+                        val restored = restorer.feed(blockKey(event.kind, event.index), event.delta)
+                        if (restored.isEmpty()) null else event.copy(delta = restored)
                     }
-                    openBlocks.remove(key)
-                    event.copy(content = restoreText(event.content, masking))
-                }
-                is ProviderEvent.Completed -> {
-                    openBlocks.values.toList().forEach { (kind, index) ->
-                        val pending = restorer.finish(blockKey(kind, index))
+                    is ProviderEvent.BlockEnd -> {
+                        val key = blockKey(event.kind, event.index)
+                        val pending = restorer.finish(key)
                         if (pending.isNotEmpty()) {
-                            onEvent(ProviderEvent.BlockDelta(kind, index, pending))
+                            onEvent(ProviderEvent.BlockDelta(event.kind, event.index, pending))
                         }
+                        openBlocks.remove(key)
+                        event.copy(content = restoreText(event.content, masking))
                     }
-                    openBlocks.clear()
-                    event
+                    is ProviderEvent.Completed -> {
+                        openBlocks.values.toList().forEach { (kind, index) ->
+                            val pending = restorer.finish(blockKey(kind, index))
+                            if (pending.isNotEmpty()) {
+                                onEvent(ProviderEvent.BlockDelta(kind, index, pending))
+                            }
+                        }
+                        openBlocks.clear()
+                        event
+                    }
+                    else -> event
                 }
-                else -> event
+                if (forwarded != null) onEvent(forwarded)
             }
-            if (forwarded != null) onEvent(forwarded)
+        } catch (failure: Throwable) {
+            record(request, purpose, outcomeFor(failure), report)
+            throw failure
         }
 
         val restored = masking.restoreJson(response.assistantMessage) as? JSONObject
-            ?: throw PrivacyMaskingException("模型响应无法还原为 JSON 对象，已拒绝本次响应")
+        if (restored == null) {
+            record(request, purpose, PrivacyMaskingOutcome.UNRESOLVED_TOKEN, report)
+            throw PrivacyMaskingException("模型响应无法还原为 JSON 对象，已拒绝本次响应")
+        }
         if (containsUnresolvedToken(restored, masking)) {
+            record(request, purpose, PrivacyMaskingOutcome.UNRESOLVED_TOKEN, report)
             throw PrivacyMaskingException("模型响应包含无法还原的脱敏占位符，已拒绝本次响应")
         }
+        record(request, purpose, PrivacyMaskingOutcome.MASKED, report)
         return ProviderResponse(restored)
+    }
+
+    private fun outcomeFor(failure: Throwable): PrivacyMaskingOutcome = when (failure) {
+        is PrivacyMaskingException -> {
+            val text = failure.message.orEmpty()
+            when {
+                "签名" in text -> PrivacyMaskingOutcome.REJECTED_SIGNED_CONTENT
+                "占位符" in text -> PrivacyMaskingOutcome.UNRESOLVED_TOKEN
+                "脱敏" in text || "配置" in text -> PrivacyMaskingOutcome.CONFIG_ERROR
+                else -> PrivacyMaskingOutcome.REQUEST_FAILED
+            }
+        }
+        else -> PrivacyMaskingOutcome.REQUEST_FAILED
+    }
+
+    /**
+     * 提交一条安全记录。写库只发生在既有 context 且脱敏已启用时；DryRun 走的是
+     * PrivacyMaskingDryRun，从不进入本方法，因此天然不写记录。
+     */
+    private suspend fun record(
+        request: ProviderRequest,
+        purpose: PrivacyMaskingPurpose,
+        outcome: PrivacyMaskingOutcome,
+        report: PrivacyMaskingReport?,
+    ) {
+        PrivacyMaskingDiagnostics.onRequest(purpose, report ?: PrivacyMaskingReport(0, emptyMap()))
+        PrivacyMaskingDiagnostics.onResult(outcome)
+        val ctx = context ?: return
+        try {
+            PrivacyMaskingRecordRepository.record(
+                context = ctx,
+                purpose = purpose,
+                outcome = outcome,
+                report = report,
+                sessionId = request.sessionId,
+            )
+        } catch (failure: Throwable) {
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
+            // 记录失败绝不影响主请求流程。
+        }
     }
 
     private fun restoreText(value: String, masking: PrivacyMaskingSession): String {
@@ -187,7 +243,8 @@ private object PrivacyMaskingSessions {
 internal fun privacyAwareProvider(
     delegate: AgentProviderClient,
     preferences: SharedPreferences? = Prefs.localAgentPreferences(),
-): AgentProviderClient = PrivacyMaskingProviderClient(delegate, preferences)
+    context: Context? = EtaApp.instance?.container?.appContextRef,
+): AgentProviderClient = PrivacyMaskingProviderClient(delegate, preferences, context)
 
 /** 会话被删除时丢弃其内存映射，避免残留原值。 */
 internal fun forgetPrivacyMaskingSession(sessionId: String) {
