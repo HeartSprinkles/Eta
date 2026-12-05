@@ -29,4 +29,6 @@
     <string name="privacy_preview_action">预览脱敏结果</string>
     <string name="privacy_preview_hint">预览仅在本机处理，不会保存。</string>
     <string name="privacy_preview_failed">预览失败；没有发送请求。</string>
+    <string name="privacy_wire_preview_action_debug">生成 wire 预览（Debug）</string>
+    <string name="privacy_screen_title">脱敏规则</string>
 </resources>
