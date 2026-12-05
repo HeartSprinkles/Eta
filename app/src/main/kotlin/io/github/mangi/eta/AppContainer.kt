@@ -34,6 +34,9 @@ internal class AppContainer(
 ) {
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** 供 Provider 脱敏记录等需要写库的组件使用；仅在主进程非空。 */
+    val appContextRef: Context get() = appContext
+
     val appearanceSettingsRepository: AppearanceSettingsRepository = AppearanceSettingsRepository
     val agentMemoryRepository: AgentMemoryRepository = AgentMemoryRepository
     val providerRepository: ProviderRepository = ProviderRepository
