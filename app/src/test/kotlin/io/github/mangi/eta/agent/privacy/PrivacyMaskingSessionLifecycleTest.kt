@@ -135,11 +135,18 @@ class PrivacyMaskingSessionLifecycleTest {
     @Test
     fun timeoutCleansUpSession() {
         val probe = ForgetProbe()
-        // complete() 是同步调用，协程 withTimeout 无法中断同步阻塞；这里直接在 Provider 内部
-        // 抛出真实的 TimeoutCancellationException 来模拟超时出口，断言 finally 清理生效。
-        val timedOut = stub {
-            throw kotlinx.coroutines.TimeoutCancellationException("simulated request timeout")
+        // TimeoutCancellationException 的构造是 internal，无法直接 new；用真实 withTimeout(0) 抓一个实例，
+        // 在 Provider 内部重新抛出，模拟「超时」出口，断言 finally 清理与 TIMEOUT 归因。
+        val timeoutException = try {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeout(1L) { kotlinx.coroutines.delay(50) }
+            }
+            null
+        } catch (t: TimeoutCancellationException) {
+            t
         }
+        requireNotNull(timeoutException) { "withTimeout should produce a timeout" }
+        val timedOut = stub { throw timeoutException }
         try {
             client(timedOut, probe).complete(request("sess-timeout"), AgentRunController())
             fail("expected timeout")
