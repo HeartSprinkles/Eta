@@ -41,6 +41,7 @@ class PrivacyMaskingSession(
     private val forward = LinkedHashMap<String, String>()
     private val reverse = LinkedHashMap<String, String>()
     private var mappedOriginalChars = 0
+    private var hitSink: ((PrivacyMaskingCategory) -> Unit)? = null
 
     @Synchronized
     fun redactText(text: String, options: PrivacyMaskingOptions): PrivacyMaskResult {
@@ -55,6 +56,7 @@ class PrivacyMaskingSession(
         for (span in sorted) {
             if (span.start < cursor) continue
             out.append(text, cursor, span.start).append(tokenFor(span.type, span.value))
+            PrivacyMaskingCategory.fromInternalType(span.type)?.let { hitSink?.invoke(it) }
             cursor = span.end
             count++
         }
@@ -96,6 +98,27 @@ class PrivacyMaskingSession(
         forward.clear()
         reverse.clear()
         mappedOriginalChars = 0
+        hitSink = null
+    }
+
+    /**
+     * 与 [redactJson] 相同，但顺带在 [block] 执行期间采集命中类别，用于生成不含原文的
+     * [PrivacyMaskingReport]。block 返回后立即撤除采集，不残留任何引用。
+     */
+    @Synchronized
+    fun redactJsonTracked(
+        value: Any?,
+        options: PrivacyMaskingOptions,
+        block: (PrivacyMaskingReport) -> Unit,
+    ): Any? {
+        val counts = LinkedHashMap<PrivacyMaskingCategory, Int>()
+        hitSink = { category -> counts[category] = (counts[category] ?: 0) + 1 }
+        try {
+            return redactJson(value, options)
+        } finally {
+            hitSink = null
+            block(PrivacyMaskingReport(totalReplacements = counts.values.sum(), countsByCategory = counts.toMap()))
+        }
     }
 
     private fun collectSpans(text: String, options: PrivacyMaskingOptions): List<Span> {
