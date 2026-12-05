@@ -52,4 +52,7 @@ enum class PrivacyMaskingCleanupReason {
     FAILED,
     CANCELLED,
     TIMEOUT,
+    UNRESOLVED_TOKEN,
+    REJECTED_SIGNED_CONTENT,
+    SESSION_REPLACED,
 }
