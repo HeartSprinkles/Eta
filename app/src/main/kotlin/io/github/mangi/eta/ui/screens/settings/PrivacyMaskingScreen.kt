@@ -74,6 +74,7 @@ internal fun PrivacyMaskingScreen(
                     context = context,
                     prefs = prefs,
                     history = history,
+                    onBack = onBack,
                 )
             }
         }
@@ -85,6 +86,7 @@ private fun PrivacyMaskingSettingsContent(
     context: Context,
     prefs: SharedPreferences?,
     history: EnhancementSettingsHistory,
+    onBack: () -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
     val rawTerms = prefs?.getString(Prefs.Keys.AGENT_PRIVACY_MASKING_TERMS_JSON, "[]").orEmpty()
