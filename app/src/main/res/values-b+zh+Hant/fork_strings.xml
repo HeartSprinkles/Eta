@@ -29,4 +29,6 @@
     <string name="privacy_preview_action">預覽脫敏結果</string>
     <string name="privacy_preview_hint">預覽只在本機處理，不會儲存。</string>
     <string name="privacy_preview_failed">預覽失敗；沒有傳送請求。</string>
+    <string name="privacy_wire_preview_action_debug">產生 wire 預覽（Debug）</string>
+    <string name="privacy_screen_title">脫敏規則</string>
 </resources>
