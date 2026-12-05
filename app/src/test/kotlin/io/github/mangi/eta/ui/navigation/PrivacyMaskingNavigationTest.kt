@@ -6,8 +6,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
-import androidx.compose.runtime.mutableStateListOf
-import top.yukonga.miuix.kmp.nav.core.NavBackStack
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 
 /**
  * 隐私脱敏独立页的导航契约：
@@ -37,7 +36,7 @@ class PrivacyMaskingNavigationTest {
 
     @Test
     fun pushThenPopReturnsToSettings() {
-        val navigator = AgentNavigator(NavBackStack(mutableStateListOf(AppRoute.Home)))
+        val navigator = AgentNavigator(navBackStackOf(AppRoute.Home))
         navigator.push(AppRoute.Settings)
         navigator.push(AppRoute.PrivacyMasking)
         assertEquals(AppRoute.PrivacyMasking, navigator.current())
@@ -49,7 +48,7 @@ class PrivacyMaskingNavigationTest {
 
     @Test
     fun pushingPrivacyMaskingTwiceDoesNotDuplicateStackEntry() {
-        val navigator = AgentNavigator(NavBackStack(mutableStateListOf(AppRoute.Home)))
+        val navigator = AgentNavigator(navBackStackOf(AppRoute.Home))
         navigator.push(AppRoute.PrivacyMasking)
         navigator.push(AppRoute.PrivacyMasking)
         assertEquals(2, navigator.backStack.size)
