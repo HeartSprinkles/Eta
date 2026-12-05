@@ -9,6 +9,11 @@
 | 正式 / Debug 安装身份均独立于上游，三者可共存安装 | `core/ForkPackageIdentity.kt`、`gradle/fork-debug.gradle`；清单权限、authority 与安装包标识同步；自身画布路由与 ColorOS 后台设置使用实际包名 | `ForkComponentIdentityTest`、`AssistantBindingTest`、`CanvasRoutingPolicyTest`、`EntrySurfaceGuardTest`；实际 Debug / Release APK 权限、authority、组件类名验证 |
 | 只有用户点按完成通知的「继续处理」，才按明确的 `job_id` 向原会话提交纯文本；不消费草稿或附件，不自动读取或附带日志。确认未受理时可再点按，投递结果不明时不盲目重发 | `agent/terminal/TerminalJobWakePrompt.kt`、`BackgroundCommandNotification.kt`；`ui/state/AgentAppState.kt` 负责独立提交 | `TerminalJobWakePromptTest`、`MainActivityLaunchRequestsTest`、`AgentAppStateTerminalJobWakeTest`：任务与会话绑定、草稿隔离、重试与去重 |
 | tok/s 按请求配对输出 token 与客户端内容到达时间，不是服务端解码速度；混合口径或缺少可靠到达窗口时，以配对的端到端吞吐显示 `≈`，无可靠配对则不显示 | `agent/model/ModelRequestTiming.kt`、`TurnMetricsAccumulator.kt`；`ui/model/TokenSpeed.kt` | `ModelRequestTimingTest`、`TokenSpeedTest`：到达窗口、混合请求与缺失数据的降级 |
+
+| 文本脱敏设置独立成页：由原内联对话框改为 `AppRoute.PrivacyMasking` 独立页面，标题／返回／滑动返回走既有导航；开关与规则项行为不变，wire 预览仅 Debug 编译期存在 | `ui/screens/settings/PrivacyMaskingScreen.kt`；`ui/navigation/AppRoute.kt` 增 `data object PrivacyMasking`；`ui/app/AgentAppRoot.kt` 挂 entry；`ui/app/AgentAppShell.kt` 的 `titleForRoute` 补分支 | `PrivacyMaskingNavigationTest`：路由为 NavKey、backStack 序列化往返、push/pop、去重；`PrivacyMaskingPrefsTest`：五键读写与 JSON⇄多行兼容 |
+| 脱敏记录（Room，仅安全元数据）：时间戳／用途／结果／类别计数／会话短哈希，禁存原文与占位符映射；7 天 TTL、500 条上限、可清空 | `data/db/PrivacyMaskingRecordEntity.kt`、`PrivacyMaskingRecordDao.kt`；`agent/privacy/PrivacyMaskingRecordRepository.kt`、`PrivacyMaskingTypes.kt`、`PrivacyMaskingPurposeMapping.kt`、`PrivacyMaskingRecordUi.kt`；`data/db/EtaDatabase.kt` 升 v32 加 `MIGRATION_31_32`；写入口仅在 `PrivacyMaskingProviderClient` 的 `record()`，DryRun 不写 | `PrivacyMaskingRecorderTest`（安全元数据、倒序、TTL、上限保最新、clearAll、dryRun 不写、短哈希不可逆）、`PrivacyMaskingReportTest`（类别计数聚合、不含原文、空报告） |
+| 仅 Debug 的脱敏诊断日志：编译期 `BuildConfig.DEBUG` 门禁 + 可注入 Sink，只输出用途／结果／清理原因／异常类型名，Release 剥离 | `agent/privacy/PrivacyMaskingDiagnostics.kt`；调用点在 `PrivacyMaskingProviderClient.complete()` 的清理出口 | `PrivacyMaskingDiagnosticsTest`：四类安全文案、空报告零产出、failure 只记类型名 |
+| 会话生命周期 7 路径清理：完成／异常／取消／超时／会话替换／未解析占位符／签名拒绝统一走 `try/finally`，冲刷缓冲残余防泄漏 | `PrivacyMaskingProviderClient.complete()`；`TextPrivacyMasking.kt` 的 `PrivacyStreamRestorer.clearAll()` | `PrivacyMaskingSessionLifecycleTest`：各路径清理／forget 一次、会话替换清旧会话、`clearAll` 冲刷 |
 | 所有发往模型的文本请求在序列化前做本地可逆脱敏：凭据替换为每会话不透明占位符，响应与流式增量在本地还原；协议字段与图片／音频载荷不扫描，签名绑定内容不可改写时拒绝发送而不是明文外发 | `agent\/privacy\/TextPrivacyMasking.kt`（检测、占位符、JSON 遍历、流式还原）、`agent\/privacy\/PrivacyMaskingProviderClient.kt`（Provider 边界与会话映射表）；在 `AgentModelClient`、`ConversationTitleGenerator`、`SpeechTranscriptRefiner` 的 provider 默认值处接入 | `TextPrivacyMaskingTest`：凭据稳定映射与还原、个人信息开关与例外、有界正则拒绝不安全模式、JSON 结构／媒体保留、签名内容拒绝、跨增量占位符拼接、未知占位符与 `clear()` |
 
 Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；对应测试在 `app/src/test/kotlin/io/github/mangi/eta/`。
@@ -25,7 +30,7 @@ Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；�
 - 清单中的相对实现类由 AGP 以原 namespace 解析；CI 从实际 APK 检查所有本应用组件及语音 XML 的完整类名、包名派生 authority 和签名权限。固定 action / extra / IPC 方法名属于稳定协议，不随安装包名替换。
 - 改包名会创建独立应用，不自动继承旧包的数据、权限、默认助理或 LSPosed 启用状态。请先用应用已有备份 / 导出能力保留所需数据，再在新安装中导入和重新授权；本改动不自动安装、卸载或迁移设备数据。
 - 可共存安装不意味着可同时激活多个 LSPosed 模块；系统入口与无障碍保护的多模块运行未在本次迁移中验证。
-- fork 应用主版本号跟随上游 `defaultConfig` 的默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现（当前 `4.0.0+mod.1`）；`versionCode` 保持独立日期递增（当前 `2026113003`），只增不减。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.0.0+mod.1.apk`。
+- fork 应用主版本号跟随上游 `defaultConfig` 的默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现（当前 `4.0.0+mod.2`）；`versionCode` 保持独立日期递增（当前 `2026113004`），只增不减。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.0.0+mod.2.apk`。
 
 ## 更新检查与签名发布
 
