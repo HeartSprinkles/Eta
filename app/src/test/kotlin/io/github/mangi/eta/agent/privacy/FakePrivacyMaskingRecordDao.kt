@@ -14,35 +14,29 @@ internal class FakePrivacyMaskingRecordDao : PrivacyMaskingRecordDao {
     private val nextId = AtomicLong(0L)
     private val rows = mutableListOf<PrivacyMaskingRecordEntity>()
 
-    @Synchronized
     override suspend fun insert(record: PrivacyMaskingRecordEntity): Long {
         val id = nextId.incrementAndGet()
         rows += record.copy(id = id)
         return id
     }
 
-    @Synchronized
     fun snapshot(): List<PrivacyMaskingRecordEntity> =
         rows.sortedWith(compareByDescending<PrivacyMaskingRecordEntity> { it.createdAtMs }.thenByDescending { it.id })
 
-    @Synchronized
     override suspend fun listRecent(limit: Int): List<PrivacyMaskingRecordEntity> =
         snapshot().take(limit)
 
     override fun observeRecent(limit: Int): kotlinx.coroutines.flow.Flow<List<PrivacyMaskingRecordEntity>> =
         kotlinx.coroutines.flow.flowOf(snapshot().take(limit))
 
-    @Synchronized
     override suspend fun count(): Int = rows.size
 
-    @Synchronized
     override suspend fun deleteOlderThan(sinceMs: Long): Int {
         val before = rows.size
         rows.removeAll { it.createdAtMs < sinceMs }
         return before - rows.size
     }
 
-    @Synchronized
     override suspend fun trimTo(keepCount: Int): Int {
         if (rows.size <= keepCount) return 0
         val keepIds = snapshot().take(keepCount).map { it.id }.toSet()
@@ -51,7 +45,6 @@ internal class FakePrivacyMaskingRecordDao : PrivacyMaskingRecordDao {
         return before - rows.size
     }
 
-    @Synchronized
     override suspend fun clearAll(): Int {
         val before = rows.size
         rows.clear()
