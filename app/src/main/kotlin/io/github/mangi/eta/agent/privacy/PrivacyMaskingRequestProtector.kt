@@ -17,9 +17,10 @@ internal object PrivacyMaskingRequestProtector {
         request: ProviderRequest,
         masking: PrivacyMaskingSession,
         options: PrivacyMaskingOptions,
+        onReport: (PrivacyMaskingReport) -> Unit = {},
     ): ProviderRequest {
         val effective = request.copy(config = request.effectiveConfig, tools = request.effectiveTools)
-        val safeMessages = masking.redactJson(effective.messages, options) as? JSONArray
+        val safeMessages = masking.redactJsonTracked(effective.messages, options, onReport) as? JSONArray
             ?: throw PrivacyMaskingException("无法脱敏请求消息，请求未发送")
         val safeTools = masking.redactJson(effective.tools, options) as? JSONArray
             ?: throw PrivacyMaskingException("无法脱敏工具定义，请求未发送")
