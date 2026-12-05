@@ -31,4 +31,7 @@
     <string name="privacy_preview_failed">Preview failed; no request was sent.</string>
     <string name="privacy_wire_preview_action_debug">Privacy wire preview (Debug)</string>
     <string name="privacy_screen_title">Privacy masking rules</string>
+    <string name="privacy_records_title">Privacy masking records</string>
+    <string name="privacy_records_empty">No masking records yet</string>
+    <string name="privacy_records_clear">Clear records</string>
 </resources>
