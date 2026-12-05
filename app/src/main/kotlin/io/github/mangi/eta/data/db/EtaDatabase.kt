@@ -27,8 +27,9 @@ import androidx.room.migration.Migration
         UserPersonaEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
+        PrivacyMaskingRecordEntity::class,
     ],
-    version = 31,
+    version = 32,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -39,6 +40,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun mcpServerDao(): McpServerDao
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun privacyMaskingRecordDao(): PrivacyMaskingRecordDao
 
     companion object {
         @Volatile
@@ -77,6 +79,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_28_29,
                         MIGRATION_29_30,
                         MIGRATION_30_31,
+                        MIGRATION_31_32,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -225,6 +228,22 @@ internal abstract class EtaDatabase : RoomDatabase() {
         internal val MIGRATION_30_31 = Migration(30, 31) { database ->
             database.execSQL(
                 "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        }
+
+        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS privacy_masking_records (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "created_at INTEGER NOT NULL, " +
+                    "purpose TEXT NOT NULL, " +
+                    "categories_json TEXT NOT NULL, " +
+                    "outcome TEXT NOT NULL, " +
+                    "session_hash TEXT NOT NULL)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_privacy_masking_records_created_at " +
+                    "ON privacy_masking_records(created_at)"
             )
         }
 
