@@ -135,19 +135,19 @@ class PrivacyMaskingSessionLifecycleTest {
     @Test
     fun timeoutCleansUpSession() {
         val probe = ForgetProbe()
-        // 用真实的 withTimeout 触发 TimeoutCancellationException，验证 finally 路径。
-        val hanging = stub { kotlinx.coroutines.runBlocking { kotlinx.coroutines.delay(10_000); ProviderResponse(JSONObject()) } }
+        // complete() 是同步调用，协程 withTimeout 无法中断同步阻塞；这里直接在 Provider 内部
+        // 抛出真实的 TimeoutCancellationException 来模拟超时出口，断言 finally 清理生效。
+        val timedOut = stub {
+            throw kotlinx.coroutines.TimeoutCancellationException("simulated request timeout")
+        }
         try {
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeout(50) {
-                    client(hanging, probe).complete(request("sess-timeout"), AgentRunController())
-                }
-            }
+            client(timedOut, probe).complete(request("sess-timeout"), AgentRunController())
             fail("expected timeout")
         } catch (expected: TimeoutCancellationException) {
             // expected
         }
         assertEquals(1, probe.calls.get())
+        assertEquals("sess-timeout", probe.lastSession.get())
     }
 
     @Test
