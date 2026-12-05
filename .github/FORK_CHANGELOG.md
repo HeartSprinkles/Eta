@@ -4,7 +4,19 @@
 
 ## 应用发布说明
 
-### 4.0.0+mod.1（拟发布）
+### 4.0.0+mod.2（拟发布）
+
+主版本号跟随上游默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现；`versionCode` 独立日期递增至 `2026113004`（上一版 `2026113003`）。本阶段为文本脱敏的界面与可观测性增量，未改变脱敏算法边界。
+
+- 文本脱敏设置由内联对话框拆为独立页面 `PrivacyMaskingScreen`，经 `AppRoute.PrivacyMasking` 接入导航（标题、返回、滑动返回均可用）；行为与开关项与原对话框一致，wire 预览仍只在 Debug 编译期存在。
+- 新增脱敏记录（Room 表 `privacy_masking_records`，`EtaDatabase` 升到 v32 并附 `MIGRATION_31_32`）：只记录安全元数据——时间戳、用途、结果、各脱敏类别命中计数、会话短哈希（SHA-256 前 12 字节 hex）；不记录任何原始匹配值、请求／响应正文、占位符映射、完整 session／会话 ID、自定义词或正则正文。默认保留 7 天、最多 500 条、超出删最旧，并支持一键清空；页面新增「脱敏记录」区展示与清空。
+- 新增仅 Debug 生效的诊断日志 `PrivacyMaskingDiagnostics`：编译期 `BuildConfig.DEBUG` 门禁，输出只含用途枚举、结果枚举、清理原因、异常类型名（`safeLogType()`），经可注入 Sink 写出，Release 整段剥离。
+- 会话生命周期清理统一到 `PrivacyMaskingProviderClient.complete()` 的 `try/finally` 出口：完成（COMPLETED）、异常（FAILED）、取消（CANCELLED）、超时（TIMEOUT）、会话替换（SESSION_REPLACED）、未解析占位符（UNRESOLVED_TOKEN）、签名拒绝（REJECTED_SIGNED_CONTENT）七条路径均清理会话映射；异常／取消／超时路径用 `PrivacyStreamRestorer.clearAll()` 冲刷缓冲中可能含半个占位符的残余，防止会话态泄漏。
+- 补齐六类测试：`PrivacyMaskingReportTest`、`PrivacyMaskingRecorderTest`、`PrivacyMaskingDiagnosticsTest`、`PrivacyMaskingSessionLifecycleTest`、`PrivacyMaskingNavigationTest`、`PrivacyMaskingPrefsTest`；Fork Check 的 standard / isolated / 维护安全三 job 全绿。
+
+### 4.0.0+mod.1（已发布）
+
+
 
 主版本号跟随上游默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现；`versionCode` 保持独立日期递增（`2026113003`）。此前 `4.1.0`／`4.1.1` 为旧编号，未公开发布。
 
