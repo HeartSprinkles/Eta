@@ -29,4 +29,6 @@
     <string name="privacy_preview_action">Preview masked text</string>
     <string name="privacy_preview_hint">Preview is processed locally and not saved.</string>
     <string name="privacy_preview_failed">Preview failed; no request was sent.</string>
+    <string name="privacy_wire_preview_action_debug">Privacy wire preview (Debug)</string>
+    <string name="privacy_screen_title">Privacy masking rules</string>
 </resources>
