@@ -12,7 +12,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +29,8 @@ import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.agent.privacy.PrivacyMaskingDryRun
 import io.github.mangi.eta.agent.privacy.PrivacyMaskingOptions
 import io.github.mangi.eta.agent.privacy.PrivacyMaskingSession
+import io.github.mangi.eta.agent.privacy.PrivacyMaskingRecordRepository
+import io.github.mangi.eta.agent.privacy.PrivacyMaskingRecordUi
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.DialogActions
@@ -77,6 +81,59 @@ internal fun PrivacyMaskingScreen(
                     onBack = onBack,
                 )
             }
+        }
+        item(key = "privacy_records") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                PrivacyMaskingRecordsSection(context = context)
+            }
+        }
+    }
+}
+
+/**
+ * 脱敏记录区：只展示安全聚合元数据（时间/用途/类别计数/结果），不含任何原文。
+ * 支持一键清空；数据由 [PrivacyMaskingRecordRepository] 提供，TTL/上限在其内部维护。
+ */
+@Composable
+private fun PrivacyMaskingRecordsSection(context: Context) {
+    val records by PrivacyMaskingRecordRepository.observeRecent(context = context)
+        .collectAsState(initial = emptyList())
+    val coroutineScope = rememberCoroutineScope()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.privacy_records_title),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+        if (records.isEmpty()) {
+            Text(
+                text = stringResource(R.string.privacy_records_empty),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        } else {
+            records.forEach { record ->
+                PrivacyMaskingRecordUi.render(record, context).forEach { line ->
+                    Text(
+                        text = line,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        Row {
+            TextButton(
+                text = stringResource(R.string.privacy_records_clear),
+                onClick = {
+                    coroutineScope.launch { PrivacyMaskingRecordRepository.clearAll(context = context) }
+                },
+            )
         }
     }
 }
