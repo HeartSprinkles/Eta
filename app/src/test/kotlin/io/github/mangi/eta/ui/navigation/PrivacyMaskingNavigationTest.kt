@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import androidx.compose.runtime.collection.persistentListOf
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
 
 /**
@@ -36,7 +37,7 @@ class PrivacyMaskingNavigationTest {
 
     @Test
     fun pushThenPopReturnsToSettings() {
-        val navigator = AgentNavigator(NavBackStack(AppRoute.Home))
+        val navigator = AgentNavigator(NavBackStack(persistentListOf(AppRoute.Home)))
         navigator.push(AppRoute.Settings)
         navigator.push(AppRoute.PrivacyMasking)
         assertEquals(AppRoute.PrivacyMasking, navigator.current())
@@ -48,7 +49,7 @@ class PrivacyMaskingNavigationTest {
 
     @Test
     fun pushingPrivacyMaskingTwiceDoesNotDuplicateStackEntry() {
-        val navigator = AgentNavigator(NavBackStack(AppRoute.Home))
+        val navigator = AgentNavigator(NavBackStack(persistentListOf(AppRoute.Home)))
         navigator.push(AppRoute.PrivacyMasking)
         navigator.push(AppRoute.PrivacyMasking)
         assertEquals(2, navigator.backStack.size)
@@ -59,6 +60,6 @@ class PrivacyMaskingNavigationTest {
     fun privacyMaskingRouteIsDistinctFromOtherSettingsRoutes() {
         assertNotEquals(AppRoute.PrivacyMasking, AppRoute.Settings)
         assertNotEquals(AppRoute.PrivacyMasking, AppRoute.AppearanceSettings)
-        assertNotEquals<Any>(AppRoute.PrivacyMasking, AppRoute.Permissions)
+        assertNotEquals<AppRoute>(AppRoute.PrivacyMasking, AppRoute.Permissions)
     }
 }
