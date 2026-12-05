@@ -10,6 +10,9 @@ import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import io.github.mangi.eta.config.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +27,7 @@ internal class PrivacyMaskingProviderClient(
     private val delegate: AgentProviderClient,
     private val preferences: SharedPreferences?,
     private val context: Context? = null,
+    private val recordScope: CoroutineScope? = null,
 ) : AgentProviderClient by delegate {
 
     override fun complete(
@@ -115,7 +119,7 @@ internal class PrivacyMaskingProviderClient(
      * 提交一条安全记录。写库只发生在既有 context 且脱敏已启用时；DryRun 走的是
      * PrivacyMaskingDryRun，从不进入本方法，因此天然不写记录。
      */
-    private suspend fun record(
+    private fun record(
         request: ProviderRequest,
         purpose: PrivacyMaskingPurpose,
         outcome: PrivacyMaskingOutcome,
@@ -124,17 +128,20 @@ internal class PrivacyMaskingProviderClient(
         PrivacyMaskingDiagnostics.onRequest(purpose, report ?: PrivacyMaskingReport(0, emptyMap()))
         PrivacyMaskingDiagnostics.onResult(outcome)
         val ctx = context ?: return
-        try {
-            PrivacyMaskingRecordRepository.record(
-                context = ctx,
-                purpose = purpose,
-                outcome = outcome,
-                report = report,
-                sessionId = request.sessionId,
-            )
-        } catch (failure: Throwable) {
-            if (failure is kotlinx.coroutines.CancellationException) throw failure
-            // 记录失败绝不影响主请求流程。
+        val scope = recordScope ?: return
+        scope.launch(Dispatchers.IO) {
+            try {
+                PrivacyMaskingRecordRepository.record(
+                    context = ctx,
+                    purpose = purpose,
+                    outcome = outcome,
+                    report = report,
+                    sessionId = request.sessionId,
+                )
+            } catch (failure: Throwable) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                // 记录失败绝不影响主请求流程。
+            }
         }
     }
 
@@ -244,7 +251,8 @@ internal fun privacyAwareProvider(
     delegate: AgentProviderClient,
     preferences: SharedPreferences? = Prefs.localAgentPreferences(),
     context: Context? = EtaApp.instance?.container?.appContextRef,
-): AgentProviderClient = PrivacyMaskingProviderClient(delegate, preferences, context)
+    recordScope: CoroutineScope? = EtaApp.instance?.container?.applicationScope,
+): AgentProviderClient = PrivacyMaskingProviderClient(delegate, preferences, context, recordScope)
 
 /** 会话被删除时丢弃其内存映射，避免残留原值。 */
 internal fun forgetPrivacyMaskingSession(sessionId: String) {
