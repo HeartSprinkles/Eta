@@ -60,6 +60,7 @@ internal class DetachedTaskSupervisor(
         commandTask: Boolean = false,
         description: String = "",
         timeoutMs: Long = 0,
+        wakeConversationKey: String? = null,
     ): DaemonStartResult {
         if (identity != "root" && identity != "user") return DaemonStartResult.Failed("INVALID_ARGUMENT", "执行身份无效")
         if (identity == "root" && !rootAvailable()) return DaemonStartResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
@@ -74,7 +75,9 @@ internal class DetachedTaskSupervisor(
         }
         val id = (if (commandTask) "job_" else "dm_") + UUID.randomUUID().toString().take(8)
         val token = UUID.randomUUID().toString().replace("-", "")
-        if (commandTask) return startCommand(id, command, cwd, identity, environment, description, timeoutMs)
+        if (commandTask) {
+            return startCommand(id, command, cwd, identity, environment, description, timeoutMs, wakeConversationKey)
+        }
         if (identity == "user") return startUserDaemon(id, token, command, cwd, environment)
         val wireDir = wireDaemonDir(environment)
         val wirePidFile = "$wireDir/$id.pid"
@@ -204,14 +207,39 @@ internal class DetachedTaskSupervisor(
         )
     }
 
-    fun findTask(id: String): DetachedTask? = synchronized(RECORDS_LOCK) { loadTasksLocked().firstOrNull { it.id == id } }
+    fun findTask(id: String, strict: Boolean = false): DetachedTask? = synchronized(RECORDS_LOCK) {
+        (if (strict) readTasksLocked() else loadTasksLocked()).firstOrNull { it.id == id }
+    }
+
+    fun wakeDispatch(wake: TerminalJobWake): TerminalJobWakeDispatch? = synchronized(RECORDS_LOCK) {
+        readTasksLocked().firstOrNull { it.matchesWake(wake) }?.wakeDispatch
+    }
+
+    fun updateWakeDispatch(wake: TerminalJobWake, next: TerminalJobWakeDispatch): Boolean = synchronized(RECORDS_LOCK) {
+        val tasks = readTasksLocked()
+        val index = tasks.indexOfFirst { it.matchesWake(wake) }
+        if (index < 0) return@synchronized false
+        val task = tasks[index]
+        when (next) {
+            TerminalJobWakeDispatch.InFlight -> if (task.wakeDispatch != TerminalJobWakeDispatch.Ready) return@synchronized false
+            TerminalJobWakeDispatch.Ready -> if (task.wakeDispatch != TerminalJobWakeDispatch.InFlight) return@synchronized false
+            TerminalJobWakeDispatch.Accepted -> if (task.wakeDispatch == next) return@synchronized true
+        }
+        tasks[index] = task.copy(wakeDispatch = next)
+        saveTasksLocked(tasks)
+    }
+
+    private fun DetachedTask.matchesWake(wake: TerminalJobWake): Boolean =
+        id == wake.jobId && startedAt == wake.startedAt && wakeConversationKey == wake.conversationId &&
+            commandTask && completedAt != null
 
     private class CommandProcess(val process: Process, val supervisor: ShellProcessSupervisor) {
         @Volatile var stopReason: String? = null
     }
 
     private fun startCommand(id: String, command: String, cwd: String, identity: String,
-        environment: TerminalEnvironment, description: String, timeoutMs: Long): DaemonStartResult {
+        environment: TerminalEnvironment, description: String, timeoutMs: Long,
+        wakeConversationKey: String? = null): DaemonStartResult {
         val workspace = if (identity == "user") TerminalRuntime.userWorkspacePath else TerminalRuntime.ROOT_WORKSPACE_PATH
         val wireDir = when {
             environment.isLinux -> LINUX_DAEMON_DIR
@@ -232,7 +260,8 @@ internal class DetachedTaskSupervisor(
         }
         val task = DetachedTask(id, ownership.pid, ownership.token, command, cwd, identity, environment,
             logPath, System.currentTimeMillis(), LinuxEnvironmentPaths.backendOf(rootfsPath(environment)), workspace,
-            commandTask = true, description = description, timeoutMs = timeoutMs, isolatedGroup = ownership.isolatedGroup)
+            commandTask = true, description = description, timeoutMs = timeoutMs,
+            isolatedGroup = ownership.isolatedGroup, wakeConversationKey = wakeConversationKey)
         if (!synchronized(RECORDS_LOCK) { saveTasksLocked(loadTasksLocked() + task) }) {
             oneShotSupervisor.terminateAndReap(process)
             oneShotSupervisor.unregisterProcess(process)
@@ -553,16 +582,16 @@ internal class DetachedTaskSupervisor(
         }
     }
 
-    private fun loadTasksLocked(): MutableList<DetachedTask> {
+    private fun loadTasksLocked(): MutableList<DetachedTask> = runCatching { readTasksLocked() }.getOrElse {
+        logger.warn("Agent terminal daemon records corrupted, resetting")
+        mutableListOf()
+    }
+
+    private fun readTasksLocked(): MutableList<DetachedTask> {
         if (!recordsFile.exists()) return mutableListOf()
-        return runCatching {
-            val array = JSONArray(recordsFile.readText())
-            (0 until array.length()).mapTo(mutableListOf()) { index ->
-                array.getJSONObject(index).toDetachedTask()
-            }
-        }.getOrElse {
-            logger.warn("Agent terminal daemon records corrupted, resetting")
-            mutableListOf()
+        val array = JSONArray(recordsFile.readText())
+        return (0 until array.length()).mapTo(mutableListOf()) { index ->
+            array.getJSONObject(index).toDetachedTask()
         }
     }
 

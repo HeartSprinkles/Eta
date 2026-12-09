@@ -39,6 +39,13 @@ internal interface RuntimeRunDao : ChunkedTextDao {
     suspend fun ownedResult(runId: String, owner: String): RuntimeResultEntity? =
         ownedResultRow(runId, owner)?.let { restoreRuntimeResult(it) }
 
+    @Query("""
+        SELECT handoff_payload FROM runtime_inflight_runs WHERE run_id = :runId AND handoff_source = 'agent_ui'
+        UNION ALL
+        SELECT handoff_payload FROM runtime_results WHERE run_id = :runId AND handoff_source = 'agent_ui'
+    """)
+    suspend fun uiRunHandoffPayloads(runId: String): List<String>
+
     @Query("SELECT EXISTS(SELECT 1 FROM runtime_inflight_runs WHERE run_id = :runId)")
     suspend fun hasInFlightRun(runId: String): Boolean
 

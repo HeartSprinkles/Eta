@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.settings
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -38,6 +39,7 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
+import io.github.mangi.eta.data.update.independentReleasePageForBuild
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
@@ -45,6 +47,7 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,6 +124,7 @@ private fun SettingsPageContent(
     // 关于组：版本信息与更新检查。结果对话框在列表外渲染，状态需要页面级 owner。
     val appVersionName = BuildConfig.VERSION_NAME
     val appVersionSummary = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    val independentReleasePageUrl = independentReleasePageForBuild()
     val openUrl: (String) -> Unit = { url ->
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
@@ -132,14 +136,22 @@ private fun SettingsPageContent(
         if (!checkingUpdate) {
             checkingUpdate = true
             coroutineScope.launch {
-                val release = runCatching {
+                val release = try {
                     withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatest() }
-                }.getOrNull()
-                checkingUpdate = false
+                } catch (_: IOException) {
+                    Toast.makeText(
+                        context.applicationContext,
+                        context.getString(R.string.ui_update_check_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                } finally {
+                    checkingUpdate = false
+                }
                 when {
                     release == null -> Toast.makeText(
                         context.applicationContext,
-                        context.getString(R.string.ui_update_check_failed),
+                        context.getString(R.string.ui_update_no_release),
                         Toast.LENGTH_SHORT,
                     ).show()
                     AppUpdateChecker.isNewer(release.version, appVersionName) -> availableUpdate = release
@@ -391,6 +403,7 @@ private fun SettingsPageContent(
         title = stringResource(R.string.ui_set_up_7debf9),
         onBack = onBack,
         overlay = {
+            if (independentReleasePageUrl != null) return@ScaffoldPage
             val activeUpdate = availableUpdate ?: retainedUpdate
             GlassDialog(
                 show = availableUpdate != null,
@@ -877,5 +890,6 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.Terminal,
     AppRoute.Workspace,
     AppRoute.Settings,
+    AppRoute.RetiredPrivacySettings,
     -> null
 }

@@ -66,9 +66,23 @@ internal class AgentRuntimeClient(
     fun run(
         request: AgentRuntimeWire.RunRequest,
         onEvent: (AgentEvent) -> Unit
+    ): RunOutcome = runInternal(request, onEvent, onWakeAdmitted = null)
+
+    fun runTerminalJobWake(
+        request: AgentRuntimeWire.RunRequest,
+        onAdmitted: () -> Unit,
+        onEvent: (AgentEvent) -> Unit,
+    ): RunOutcome = runInternal(request, onEvent, onWakeAdmitted = onAdmitted)
+
+    private fun runInternal(
+        request: AgentRuntimeWire.RunRequest,
+        onEvent: (AgentEvent) -> Unit,
+        onWakeAdmitted: (() -> Unit)?,
     ): RunOutcome {
         val resultLatch = CountDownLatch(1)
+        val wakeReplyLatch = if (onWakeAdmitted == null) null else CountDownLatch(1)
         val resultRef = AgentResultMailbox()
+        val preparedImagesRef = AtomicReference<AgentRuntimeImageTransfer.PreparedImages?>()
         val activeOnEvent = AtomicReference<((AgentEvent) -> Unit)?>(onEvent)
         val clientMessenger = Messenger(
             ClientHandler(
@@ -76,6 +90,16 @@ internal class AgentRuntimeClient(
                 onResult = { result ->
                     resultRef.set(result)
                     resultLatch.countDown()
+                    wakeReplyLatch?.countDown()
+                },
+                onRequestIngested = {
+                    preparedImagesRef.getAndSet(null)?.close()
+                },
+                onWakeAdmitted = { id ->
+                    if (id == request.runId) {
+                        onWakeAdmitted?.invoke()
+                        wakeReplyLatch?.countDown()
+                    }
                 },
             )
         )
@@ -87,7 +111,9 @@ internal class AgentRuntimeClient(
                     false,
                     "",
                     AppStrings.get(R.string.runtime_err_bind_failed, "Agent Runtime 服务绑定失败"),
+                    notAdmitted = onWakeAdmitted != null,
                 ),
+
             )
         val serviceMessenger = lease.messenger
         val deathRecipient = IBinder.DeathRecipient {
@@ -105,15 +131,25 @@ internal class AgentRuntimeClient(
                 )
                 resultLatch.countDown()
             }
+            wakeReplyLatch?.countDown()
         }
 
+        var sendAttempted = false
         try {
             lease.binder.linkToDeath(deathRecipient, 0)
-            AgentRuntimeImageTransfer.prepare(context, request.images).use { preparedImages ->
-                val msg = Message.obtain(null, AgentRuntimeWire.MSG_START_RUN)
-                msg.replyTo = clientMessenger
-                msg.data = AgentRuntimeWire.toBundle(request, preparedImages.images, context.cacheDir)
-                AgentRuntimeWire.sendStartRequest(serviceMessenger, msg)
+            val msg = Message.obtain(null, AgentRuntimeWire.MSG_START_RUN)
+            msg.replyTo = clientMessenger
+            val preparedImages = AgentRuntimeImageTransfer.prepare(context, request.images)
+            preparedImagesRef.set(preparedImages)
+            msg.data = AgentRuntimeWire.toBundle(request, preparedImages.images, context.cacheDir)
+            sendAttempted = true
+            AgentRuntimeWire.sendStartRequest(serviceMessenger, msg)
+            // Only the wake admission handshake is bounded. A long, acknowledged run is not cancelled.
+            if (wakeReplyLatch?.await(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) == false) {
+                return RunOutcome.Completed(
+                    AgentRuntimeWire.RunResult(request.runId, false, "", contextSnapshotRef = request.runId),
+                )
+
             }
             // 最终结果或 Binder 断连负责唤醒；正常长任务不因客户端等待时长被取消。
             resultLatch.await()
@@ -137,6 +173,7 @@ internal class AgentRuntimeClient(
                 AgentRuntimeWire.RunResult(
                     runId = request.runId,
                     contextSnapshotRef = request.runId,
+                    notAdmitted = onWakeAdmitted != null && !sendAttempted,
                     ok = false,
                     content = "",
                     error = when (throwable) {
@@ -153,6 +190,7 @@ internal class AgentRuntimeClient(
         } finally {
             activeOnEvent.set(null)
             resultRef.close()
+            preparedImagesRef.getAndSet(null)?.close()
             runCatching { lease.binder.unlinkToDeath(deathRecipient, 0) }
             lease.close()
         }
@@ -273,10 +311,15 @@ internal class AgentRuntimeClient(
         completed: AgentRuntimeWire.CompletedRun,
     ): AgentRuntimeWire.RunResult? = AgentResultMailbox().use { mailbox ->
         val received = CountDownLatch(1)
-        val receiver = Messenger(ClientHandler(onEvent = {}, onResult = {
-            mailbox.set(it)
-            received.countDown()
-        }))
+        val receiver = Messenger(ClientHandler(
+            onEvent = {},
+            onResult = {
+                mailbox.set(it)
+                received.countDown()
+            },
+            onRequestIngested = {},
+            onWakeAdmitted = {},
+        )) // Reading a completed result never submits a wake.
         service.send(Message.obtain(null, AgentRuntimeWire.MSG_READ_CONTEXT_RESULT).apply {
             replyTo = receiver
             data = AgentRuntimeWire.ackBundle(completed.result.runId).apply {
@@ -419,6 +462,8 @@ internal class AgentRuntimeClient(
     private class ClientHandler(
         private val onEvent: (AgentEvent) -> Unit,
         private val onResult: (Bundle) -> Unit,
+        private val onRequestIngested: () -> Unit,
+        private val onWakeAdmitted: (String) -> Unit,
     ) : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
@@ -429,6 +474,9 @@ internal class AgentRuntimeClient(
                 AgentRuntimeWire.MSG_RESULT -> {
                     onResult(msg.data ?: return)
                 }
+
+                AgentRuntimeWire.MSG_REQUEST_INGESTED -> onRequestIngested()
+                AgentRuntimeWire.MSG_WAKE_ADMITTED -> onWakeAdmitted(AgentRuntimeWire.runIdFromBundle(msg.data ?: return))
             }
         }
     }

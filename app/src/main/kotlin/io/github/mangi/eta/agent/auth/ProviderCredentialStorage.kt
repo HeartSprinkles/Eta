@@ -19,7 +19,8 @@ import kotlinx.serialization.json.Json
 internal interface ProviderCredentialStorage {
     fun read(providerId: String): ProviderCredential?
     fun write(providerId: String, credential: ProviderCredential)
-    fun delete(providerId: String)
+    /** Returns whether any credential files were removed; throws if deletion fails. */
+    fun delete(providerId: String): Boolean
 }
 
 internal class EncryptedProviderCredentialStorage(context: Context) : ProviderCredentialStorage {
@@ -63,9 +64,12 @@ internal class EncryptedProviderCredentialStorage(context: Context) : ProviderCr
     @Synchronized
     override fun delete(providerId: String) = storageOperation {
         val file = file(providerId)
+        val base = file.baseFile
+        val files = listOf(base, File(base.path + ".bak"), File(base.path + ".new"))
+        val existed = files.any(File::exists)
         file.delete()
-        check(listOf(file.baseFile, File(file.baseFile.path + ".bak"), File(file.baseFile.path + ".new"))
-            .none(File::exists))
+        check(files.none(File::exists))
+        existed
     }
 
     private fun file(providerId: String): AtomicFile {
@@ -80,11 +84,15 @@ internal class EncryptedProviderCredentialStorage(context: Context) : ProviderCr
         val stream = file.startWrite()
         try {
             stream.write(bytes)
+            // AtomicFile.finishWrite logs sync and rename failures instead of throwing them.
+            stream.fd.sync()
             file.finishWrite(stream)
         } catch (failure: Exception) {
             file.failWrite(stream)
             throw failure
         }
+        val base = file.baseFile
+        check(base.isFile && !File(base.path + ".new").exists() && !File(base.path + ".bak").exists())
     }
 
     private fun readBounded(file: AtomicFile, maxBytes: Int): ByteArray = file.openRead().use { input ->
