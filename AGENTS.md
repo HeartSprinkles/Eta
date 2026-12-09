@@ -23,5 +23,5 @@
 ## libxposed 与热重载
 
 - Eta 使用 modern libxposed API/service `102.0.0`，最低及目标 API 为 102；不要混入旧的 `de.robv.android.xposed`。通过 `detach()` 停掉无关进程的生命周期回调，给 Hook 使用稳定 ID。开关即时生效来自 RemotePreferences，不代表模块代码热重载。
-- `feature/api102-hot-reload` 是独立候选，不能把分支实现或 CI 验证当作主线、已发布版本或真机已启用。候选只允许已成功安装识屏 Hook 的小爱进程热重载。新版重新接入配置，通过 `replaceHook()` 原子接管；框架不会重放初始化或包加载回调。
+- API 102 热重载实现只允许已成功安装识屏 Hook 的小爱进程热重载。新版重新接入配置，通过 `replaceHook()` 原子接管；框架不会重放初始化或包加载回调。
 - 首次从不支持热重载的版本升级，仍要重启目标进程。随后用两版同签名 APK 验证更新前后 PID 不变、新 Hook 实际生效，并确认其他作用域未被热替换。不要直接放开 `system_server`、SystemUI 等范围；先审计线程、监听器和一次性启动副作用。
