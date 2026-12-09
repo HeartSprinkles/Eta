@@ -123,6 +123,14 @@ Linux 环境页按当前环境、环境配置、文件与目录、扩展工具�
 - **Eta Runtime 配置**：默认思考、网页浏览、设备直达、敏感信息读取、敏感设备操作和终端/文件工具保存在 App 私有配置中，不依赖 LSPosed。Runtime 在请求开始和每次工具执行前读取当前值；升级时会兼容迁移已有 RemotePreferences 值。
 - **Hook 配置**：`EtaApp` 在 `Application.onCreate` 注册 `XposedServiceHelper`，框架通过 `XposedProvider` 推送 binder 后拿到 `XposedService`。系统助手接管和一圈即搜等 Hook 开关通过 `XposedService.getRemotePreferences()` 写入 LSPosed 数据库；服务未连接时这些开关保持不可修改。
 - **Hook 进程**：`ModuleMain.onModuleLoaded` 调用 `XposedInterface.getRemotePreferences()` 缓存只读 `SharedPreferences` 到 `Prefs`。各 Hook 拦截回调入口直接读 `Prefs.isEnabled(key)`，关闭则走原逻辑；因此正常使用时，配置切换后的下一次相关触发表现为实时生效。这里的实时生效来自 Hook 入口读取当前配置，不是 libxposed API 102 的 hot reload 特性。
+
+### 模块代码热重载（API 102）
+
+- APK 更新可触发 `autoHotReload`，但已在目标进程里运行的旧版模块必须同意。首次从不支持热重载的版本升级时，仍需重启目标进程，让支持热重载的版本先加载。
+- 目前只允许已经成功安装小爱识屏 Hook 的 `com.miui.voiceassist` 进程及其子进程热重载。新代码重新接入 RemotePreferences，并原子替换同一方法上的 Hook；框架不会重放包加载回调。不传递旧模块对象。
+- `system_server`、SystemUI、桌面、Google 和 ColorOS 目标保持原来的进程重启流程。后续扩大范围前需审计宿主回调、线程和一次性启动副作用。
+- 真机验证应从已运行的支持热重载版本升级到同签名的新版本：确认目标 PID 未变、日志出现「小爱识屏 Hook 已热重载」，再触发识屏检查新 Hook 生效；另确认不在白名单的进程未热替换。
+
 - **延迟任务复查**：已排队的后台默认助理修复任务会在执行前再次检查对应开关与目标，避免用户在任务排队期间关闭开关或切换目标后被旧任务绕过。
 
 不可关闭的底层依赖（ContextualSearch 服务补齐、机型伪装、资格补齐）始终执行，不暴露开关。
