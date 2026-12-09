@@ -31,6 +31,7 @@ internal class RootShellTerminalController(
     executionContext: TerminalExecutionContext? = null,
     /** 当前 run 所属会话；后台命令完成后据此提供“继续处理”入口。 */
     private val wakeConversationKeyProvider: () -> String? = { null },
+    private val canAutoContinueJob: Boolean = false,
 ) : AutoCloseable {
     private companion object {
         const val USER_STORAGE = "/storage/emulated/0"
@@ -91,9 +92,17 @@ internal class RootShellTerminalController(
                 val cwd = normalizeCwd(args.optString("cwd").ifBlank { null }, environment, identity)
                 val command = args.requiredText("command")
                 if (command.isBlank()) return errorJson("INVALID_ARGUMENT", "command 不能为空")
+                val wakeConversation = wakeConversationKeyProvider()?.takeIf(String::isNotBlank)
+                val autoContinue = args.opt("auto_continue") == true
+                if (args.has("auto_continue") && args.opt("auto_continue") !is Boolean) {
+                    return errorJson("INVALID_ARGUMENT", "auto_continue 必须是布尔值")
+                }
+                if (autoContinue && (!canAutoContinueJob || wakeConversation == null)) {
+                    return errorJson("AUTO_CONTINUE_UNAVAILABLE", "当前运行不能自动续聊；可改用仅通知模式")
+                }
                 jobs.start(launcher, command, cwd, identity, environment,
                     args.optString("description", "后台命令"), args.optLong("timeout_ms", 600_000),
-                    wakeConversationKey = wakeConversationKeyProvider()?.takeIf(String::isNotBlank))
+                    wakeConversationKey = wakeConversation, autoContinue = autoContinue)
             }
             "list" -> jobs.list(args.optBoolean("active_only", true))
             "read" -> jobs.read(args.requiredText("job_id"), args.optInt("max_bytes", 16_000))

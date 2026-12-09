@@ -37,12 +37,13 @@ internal class BackgroundTerminalJobs(
         description: String,
         timeoutMs: Long,
         wakeConversationKey: String? = null,
+        autoContinue: Boolean = false,
     ): String {
         if (closed) return failure("BACKGROUND_CLOSED", "后台命令宿主已关闭")
         if (!lease()) return failure("BACKGROUND_START_NOT_ALLOWED", "系统未允许启动后台执行，请返回 Eta 后重试")
         return when (val result = launcher.start(command, cwd, identity, environment,
             commandTask = true, description = description, timeoutMs = timeoutMs.coerceAtLeast(0),
-            wakeConversationKey = wakeConversationKey)) {
+            wakeConversationKey = wakeConversationKey, autoContinue = autoContinue)) {
             is DaemonStartResult.Failed -> {
                 if (monitor == null) release()
                 failure(result.code, result.message)
@@ -179,6 +180,7 @@ internal class BackgroundTerminalJobs(
         .put("exit_code", task.exitCode ?: JSONObject.NULL).put("end_reason", task.endReason ?: JSONObject.NULL)
         .put("output_path", supervisor.hostDaemonPath(task, task.logPath)).put("output_environment", "android")
         .put("timeout_ms", task.timeoutMs)
+        .put("auto_continue", task.autoContinue)
         .put("completion_notifications_enabled", completionNotificationsEnabled())
 
     private fun base(action: String) = JSONObject().put("ok", true).put("tool", "terminal_job").put("action", action)

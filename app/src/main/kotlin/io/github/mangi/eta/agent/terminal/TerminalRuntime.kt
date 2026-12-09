@@ -18,6 +18,7 @@ internal object TerminalRuntime {
     const val LINUX_WORKSPACE_PATH = "/workspace"
 
     @Volatile private var appContext: Context? = null
+    @Volatile private var onCommandCompleted: (DetachedTask) -> Unit = {}
     private var backgroundJobs: BackgroundTerminalJobs? = null
 
     @Synchronized
@@ -28,7 +29,10 @@ internal object TerminalRuntime {
             logger = AndroidAgentLogger,
             acquireLease = { onStop -> AgentExecutionService.acquire(app, "terminal-background-commands", onStop = onStop) },
             releaseLease = { AgentExecutionService.release("terminal-background-commands") },
-            onCompleted = { BackgroundCommandNotification.show(app, it) },
+            onCompleted = {
+                BackgroundCommandNotification.show(app, it)
+                onCommandCompleted(it)
+            },
             completionNotificationsEnabled = { app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() },
         ).also { backgroundJobs = it }
     }
@@ -40,7 +44,8 @@ internal object TerminalRuntime {
         if (appContext != null) AgentExecutionService.release(id)
     }
 
-    fun initialize(context: Context) {
+    fun initialize(context: Context, onCompleted: (DetachedTask) -> Unit = {}) {
+        onCommandCompleted = onCompleted
         appContext = context.applicationContext
         File(userWorkspacePath).mkdirs()
     }
