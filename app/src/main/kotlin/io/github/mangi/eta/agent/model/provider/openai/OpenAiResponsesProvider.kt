@@ -46,13 +46,13 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         val config = request.effectiveConfig
         val httpRequest = buildHttpRequest(request)
         runController.throwIfCancelled()
+        onEvent(ProviderEvent.RequestStarted)
         return AuthorizedProviderHttp.execute(
             client = AgentHttpClient.modelClient(request.purpose),
             providerId = config.providerId,
             authMode = config.authMode,
             request = httpRequest,
             controller = runController,
-            onRequestStarted = { onEvent(ProviderEvent.RequestStarted) },
         ) { response ->
             onEvent(ProviderEvent.ResponseHeaders(response.code))
             if (!response.isSuccessful) {

@@ -29,9 +29,7 @@ class AuthorizedProviderHttpTest {
         val oldToken = CodexOAuthFixture.accessToken("old-workspace")
         val newToken = CodexOAuthFixture.accessToken("new-workspace")
         val rejected = mutableListOf<String?>()
-        val stages = mutableListOf<String>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
-            stages += "execute"
             authorizations += chain.request().header("Authorization")
             accounts += chain.request().header("ChatGPT-Account-Id")
             response(chain.request(), if (authorizations.size == 1) 401 else 200)
@@ -39,13 +37,10 @@ class AuthorizedProviderHttpTest {
         val value = AuthorizedProviderHttp.execute(
             client, "account", ProviderAuthModes.OPENAI_CHATGPT, request(), AgentRunController(),
             accessToken = { _, _, _, previous ->
-                stages += "credential"
                 rejected += previous
                 if (previous == null) oldToken else newToken
             },
-            onRequestStarted = { stages += "start" },
         ) { it.code }
-        assertEquals(listOf("credential", "start", "execute", "credential", "start", "execute"), stages)
         assertEquals(listOf("old-workspace", "new-workspace"), accounts)
         assertEquals(200, value)
         assertEquals(listOf(null, oldToken), rejected)
