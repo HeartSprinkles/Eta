@@ -61,7 +61,11 @@ internal class VertexGenerateContentStream(
         return finish()
     }
 
-    private fun accept(@Suppress("UNUSED_PARAMETER") eventName: String, data: String): Boolean {
+    private fun accept(
+        @Suppress("UNUSED_PARAMETER") eventName: String,
+        data: String,
+        receivedAtNanos: Long?,
+    ): Boolean {
         val trimmed = data.trim()
         if (trimmed == "[DONE]") return false
         if (trimmed.isEmpty()) return true
@@ -90,12 +94,12 @@ internal class VertexGenerateContentStream(
         val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return true
         for (i in 0 until parts.length()) {
             val part = parts.optJSONObject(i) ?: malformed()
-            processPart(part)
+            processPart(part, receivedAtNanos)
         }
         return true
     }
 
-    private fun processPart(rawPart: JSONObject) {
+    private fun processPart(rawPart: JSONObject, receivedAtNanos: Long?) {
         val part = JSONObject(rawPart.toString())
         val isThought = part.optBoolean("thought", false)
         val functionCall = part.optJSONObject("functionCall")
@@ -123,7 +127,10 @@ internal class VertexGenerateContentStream(
                 val blockIndex = nextBlockIndex++
                 calls += RecordedCall(id = id, name = name, argumentsJson = argsJson)
                 onEvent(ProviderEvent.BlockStart(AssistantBlockKind.TOOL_CALL, blockIndex, id, name))
-                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TOOL_CALL, blockIndex, argsJson))
+                onEvent(ProviderEvent.BlockDelta(
+                    AssistantBlockKind.TOOL_CALL, blockIndex, argsJson,
+                    receivedAtNanos.takeIf { functionCall.has("args") },
+                ))
                 onEvent(
                     ProviderEvent.BlockEnd(
                         AssistantBlockKind.TOOL_CALL,
@@ -144,7 +151,7 @@ internal class VertexGenerateContentStream(
                         onEvent(ProviderEvent.BlockStart(AssistantBlockKind.THINKING, it))
                     }
                     activeThinkingBuilder.append(text)
-                    onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, index, text))
+                    onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, index, text, receivedAtNanos.takeIf { part.opt("text") is String }))
                 }
             }
 
@@ -158,7 +165,7 @@ internal class VertexGenerateContentStream(
                         onEvent(ProviderEvent.BlockStart(AssistantBlockKind.TEXT, it.index))
                     }
                     block.content.append(text)
-                    onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, block.index, text))
+                    onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, block.index, text, receivedAtNanos.takeIf { part.opt("text") is String }))
                 }
             }
         }

@@ -203,6 +203,7 @@ internal fun AgentChatInputBar(
         },
     )
     val dictationState by dictation.state.collectAsStateWithLifecycle()
+    GuardTerminalWakeNavigation(composer = true) { textFieldState.text.isNotEmpty() || dictation.state.value.active }
     var holdCancelling by remember { mutableStateOf(false) }
     val isHoldingSpeech =
         dictationState.active && dictationState.holdToTalk &&
@@ -507,7 +508,8 @@ internal fun AgentChatInputBar(
                             Spacer(modifier = Modifier.width(2.dp))
                         }
 
-                        val showStreamingSend = isStreaming && !isCompacting && canSend
+                        // A notification run can coexist with an edit. Saving the edit must not enqueue it as a new turn.
+                        val showStreamingSend = isStreaming && !isCompacting && !isEditingMessage && canSend
                         val submitCurrentDraft: (Boolean) -> Unit = { interrupt ->
                             if (canSend) {
                                 dictation.cancel()

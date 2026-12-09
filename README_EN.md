@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | **English**
 
+> This is the `HeartSprinkles/Eta` customization fork. `custom-main` is a linear patch stack on the pure `upstream-tracking` branch. See the [maintenance runbook](.github/UPSTREAM_SYNC.md) and [feature register](.github/FORK_FEATURES.md). The Release installation ID is `io.github.mangi.etafork`; Debug defaults to `io.github.mangi.etafork.debug`. Both install independently of upstream and do not inherit old-package data; the namespace and implementation classes are unchanged. The upstream overview and upstream download links are retained below; this change does not publish a release APK.
+
 [![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
 [![Total GitHub Releases downloads](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
 ![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
@@ -100,6 +102,8 @@ See [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) for full details.
 4. *(Optional, for Root / LSPosed devices)* Grant Root access to Eta, activate the Eta module in LSPosed Manager, select the required scopes, and reboot your device.
 
 > **Privacy note**: Task context, images, and tool outputs are sent to your configured model provider. Raw results from sensitive and MCP tools are excluded from local chat history, and conversations support Markdown export and full backup/restore.
+
+In the current fork source, text sent to models is no longer automatically masked. Do not put credentials or sensitive information you do not want to share with your provider into model inputs.
 
 ## Documentation
 

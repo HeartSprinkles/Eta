@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.navigation
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import top.yukonga.miuix.kmp.nav.core.NavKey
@@ -74,6 +75,11 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object Settings : AppRoute
+
+    // Decode existing saved back stacks long enough to remove this retired destination.
+    @Serializable
+    @SerialName("io.github.mangi.eta.ui.navigation.AppRoute.PrivacyMasking")
+    data object RetiredPrivacySettings : AppRoute
 
     @Serializable
     data object AppearanceSettings : AppRoute

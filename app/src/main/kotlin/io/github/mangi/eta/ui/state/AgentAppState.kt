@@ -37,6 +37,11 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeClient
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
+import io.github.mangi.eta.agent.terminal.TerminalJobWake
+import io.github.mangi.eta.agent.terminal.TerminalJobWakeDispatch
+import io.github.mangi.eta.agent.terminal.TerminalJobWakePrompt
+import io.github.mangi.eta.agent.terminal.TerminalRuntime
+import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -53,6 +58,7 @@ import io.github.mangi.eta.data.repository.backup.EtaBackupSummary
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.IncomingShareRequest
+import io.github.mangi.eta.ui.TerminalJobWakeRequest
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
@@ -90,6 +96,16 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class TerminalJobWakeOutcome { Submitted, Duplicate, Unavailable, Retry, Unknown, Cancelled }
+
+private data class TerminalJobWakeVerification(val wake: TerminalJobWake?)
+
+private sealed interface TerminalJobWakePreparation {
+    data object Ready : TerminalJobWakePreparation
+    data class Finished(val outcome: TerminalJobWakeOutcome) : TerminalJobWakePreparation
+}
 
 internal class AgentAppState(
     context: Context,
@@ -106,6 +122,8 @@ internal class AgentAppState(
     // 导入期间暂停保存：旧状态的增量保存会删除刚导入的会话；导入成功后整体重载，失败时数据库已回滚。
     private var persistencePaused = false
     private val runtimeRecoveryInProgress = AtomicBoolean(false)
+    private val initialRuntimeRecovery: Job
+    private val pendingTerminalJobWakes = mutableMapOf<String, CompletableDeferred<TerminalJobWakeOutcome>>()
     @Volatile
     private var conversationPersistence = AgentConversationPersistence(initialConversations)
     private var currentReasoningCapabilities: ModelReasoningCapabilities? = null
@@ -206,7 +224,7 @@ internal class AgentAppState(
         observeDefaultReasoningPreferences()
         observeCharacterUpdates()
         runtimeRecoveryInProgress.set(true)
-        scope.launch(Dispatchers.IO) {
+        initialRuntimeRecovery = scope.launch(Dispatchers.IO) {
             try {
                 recoverRuntimeRuns()
                 importArchivedExternalRuns()
@@ -822,13 +840,17 @@ internal class AgentAppState(
                     }
                     recoverRuntimeRuns()
                     withContext(Dispatchers.Main) {
-                        if (runStore.activeRunId(conversationId) == null) abortPendingConversationDelete(conversationId)
+                        if (runStore.activeRunId(conversationId) == null) {
+                            abortPendingConversationDelete(conversationId)
+                            releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
+                        }
                     }
                 }
                 AgentRuntimeClient.AttachOutcome.Unavailable -> withContext(Dispatchers.Main) {
                     setConversationStreaming(runId, false)
                     runStore.remove(runId)
                     abortPendingConversationDelete(conversationId)
+                    releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
                     refreshConversationSummaries()
                 }
             }
@@ -1200,6 +1222,9 @@ internal class AgentAppState(
                     input = latest.input,
                     pendingImages = latest.pendingImages,
                     pendingFileReferences = latest.pendingFileReferences,
+                    messageEdit = latest.messageEdit,
+                    inputSyncVersion = latest.inputSyncVersion,
+                    focusInputOnSync = latest.focusInputOnSync,
                 ), updateTimestamp = false)
                 refreshConversationSummaries()
                 true
@@ -1324,7 +1349,8 @@ internal class AgentAppState(
                 }
                 if (!state.isConversationLoaded || id == selectedConversationId || id in conversationContentPins ||
                     state.isStreaming || runStore.activeRunId(id) != null ||
-                    state.messageEdit != null || conversationsById[id] !== state) continue
+                    state.messageEdit != null || state.queuedMessages.any { it.terminalJobWake != null } ||
+                    conversationsById[id] !== state) continue
                 conversationPersistence.forgetConversation(id)
                 if (id == selectedConversationId || id in conversationContentPins ||
                     runStore.activeRunId(id) != null || conversationsById[id] !== state) continue
@@ -1744,6 +1770,7 @@ internal class AgentAppState(
     fun steerQueuedMessage(id: String) {
         if (!homeState.isConversationLoaded) return
         val target = homeState.queuedMessages.firstOrNull { it.id == id } ?: return
+        if (target.terminalJobWake != null && (homeState.isStreaming || homeState.isCompacting)) return
         if (homeState.isStreaming && !homeState.isCompacting) {
             if (target.pendingImages.isNotEmpty()) {
                 val headState = AgentMessageQueueReducer.promoteToQueueHead(homeState, id)
@@ -1785,7 +1812,7 @@ internal class AgentAppState(
     }
 
     fun recallQueuedMessage(id: String, currentDraftText: String) {
-        if (!homeState.isConversationLoaded) return
+        if (!homeState.isConversationLoaded || homeState.queuedMessages.any { it.id == id && it.terminalJobWake != null }) return
         val nextState = AgentMessageQueueReducer.recallToDraft(
             state = homeState,
             currentInputText = currentDraftText,
@@ -1796,10 +1823,220 @@ internal class AgentAppState(
 
     fun removeQueuedMessage(id: String) {
         if (!homeState.isConversationLoaded) return
+        val wake = homeState.queuedMessages.firstOrNull { it.id == id }?.terminalJobWake
         val nextState = AgentMessageQueueReducer.remove(homeState, id)
         if (nextState !== homeState) {
             updateCurrentConversation(nextState, updateTimestamp = false)
+            wake?.let { finishTerminalJobWake(it, TerminalJobWakeOutcome.Cancelled) }
         }
+    }
+
+    /** Submit only the approved job metadata. Navigation is independent of the text-only dispatch. */
+    suspend fun submitTerminalJobWake(
+        request: TerminalJobWakeRequest,
+        onVerified: (String) -> Unit = {},
+        onQueued: () -> Unit = {},
+    ): TerminalJobWakeOutcome = withContext(Dispatchers.Main.immediate) {
+        val verification = try {
+            withTimeoutOrNull(TERMINAL_WAKE_PREPARE_TIMEOUT_MS) {
+                val wake = withContext(Dispatchers.IO) {
+                    TerminalJobWakePrompt.load(appContext, request.jobId, request.conversationId, request.authorization)
+                }
+                TerminalJobWakeVerification(wake)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AndroidAgentLogger.warn("Terminal wake verification failed: type=${failure.safeLogType()}")
+            null
+        } ?: return@withContext TerminalJobWakeOutcome.Retry
+        val wake = verification.wake ?: return@withContext TerminalJobWakeOutcome.Unavailable
+        val id = wake.conversationId
+        if (!isTerminalJobWakeTarget(id)) return@withContext TerminalJobWakeOutcome.Unavailable
+        onVerified(id)
+        pendingTerminalJobWakes[wake.runId]?.let { pending ->
+            if (conversationsById[id]?.queuedMessages.orEmpty().any { it.terminalJobWake?.runId == wake.runId }) onQueued()
+            val outcome = pending.await()
+            return@withContext if (outcome == TerminalJobWakeOutcome.Submitted) TerminalJobWakeOutcome.Duplicate else outcome
+        }
+        // Own the stable ID before suspending for persistence or recovery. Concurrent taps share the outcome.
+        val pending = CompletableDeferred<TerminalJobWakeOutcome>()
+        pendingTerminalJobWakes[wake.runId] = pending
+        var handedOff = false
+        try {
+            val prepared = try {
+                withTimeoutOrNull(TERMINAL_WAKE_PREPARE_TIMEOUT_MS) { prepareTerminalJobWake(wake) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AndroidAgentLogger.warn("Terminal wake preparation failed: type=${failure.safeLogType()}")
+                null
+            } ?: TerminalJobWakePreparation.Finished(TerminalJobWakeOutcome.Retry)
+            val state = conversationsById[id]
+            val active = runStore.activeRunId(id)
+            val outcome = when {
+                prepared is TerminalJobWakePreparation.Finished -> prepared.outcome
+                state == null || !isTerminalJobWakeTarget(id) -> TerminalJobWakeOutcome.Unavailable
+                !state.isConversationLoaded || persistencePaused || branchingConversationId == id ||
+                    (active == null && (state.isStreaming || state.isCompacting)) -> TerminalJobWakeOutcome.Retry
+                else -> null
+            }
+            if (outcome != null) {
+                finishTerminalJobWake(wake, outcome)
+                return@withContext outcome
+            }
+            handedOff = true
+            if (active != null) {
+                updateConversation(id, AgentMessageQueueReducer.enqueueTerminalJobWake(checkNotNull(state), wake), updateTimestamp = false)
+                onQueued()
+            } else {
+                dispatchTerminalJobWake(wake)
+            }
+            pending.await()
+        } finally {
+            if (!handedOff) finishTerminalJobWake(wake, TerminalJobWakeOutcome.Retry)
+        }
+    }
+
+    private fun isTerminalJobWakeTarget(id: String): Boolean =
+        id in conversationsById && id !in pendingConversationDeletes && !id.isReadOnlyExternalArchiveConversation()
+
+    val terminalWakeNavigationVersion: Long get() = conversationSelectionVersion
+
+    fun openTerminalJobWakeConversation(id: String, composerCanLeave: Boolean): Boolean {
+        if (!isTerminalJobWakeTarget(id)) return false
+        if (id == selectedConversationId) return homeState.messageEdit == null
+        if (!composerCanLeave || homeState.input.isNotEmpty() || homeState.messageEdit != null ||
+            homeState.pendingImages.isNotEmpty() || homeState.pendingFileReferences.isNotEmpty() ||
+            attachmentController.isAttaching || isBranchingCurrentConversation
+        ) return false
+        selectConversation(id)
+        return true
+    }
+
+    suspend fun terminalJobWakePreview(id: String): List<AgentChatMessageUi>? =
+        if (isTerminalJobWakeTarget(id)) AgentConversationStore.loadRecentMessages(appContext, id).messages else null
+
+    private suspend fun prepareTerminalJobWake(wake: TerminalJobWake): TerminalJobWakePreparation {
+        val id = wake.conversationId
+        val existing = withContext(Dispatchers.IO) {
+            when (TerminalRuntime.backgroundJobs(appContext).wakeDispatch(wake)) {
+                null -> TerminalJobWakeOutcome.Unavailable
+                TerminalJobWakeDispatch.Accepted -> TerminalJobWakeOutcome.Duplicate
+                TerminalJobWakeDispatch.InFlight -> reconcileTerminalJobWake(wake)
+                TerminalJobWakeDispatch.Ready -> if (AgentConversationStore.hasMessage(appContext, id, wake.messageId)) {
+                    // A row by itself proves only write-ahead, never Runtime admission. It can be from an interrupted
+                    // save or an older build. Check Runtime before deciding; do not replay on absence of evidence.
+                    reconcileTerminalJobWake(wake)
+                } else null
+            }
+        }
+        if (existing != null) return TerminalJobWakePreparation.Finished(existing)
+        initialRuntimeRecovery.join()
+        if (!ensureConversationLoaded(id)) return TerminalJobWakePreparation.Finished(
+            if (isTerminalJobWakeTarget(id)) TerminalJobWakeOutcome.Retry else TerminalJobWakeOutcome.Unavailable,
+        )
+        return TerminalJobWakePreparation.Ready
+    }
+
+    /** Only positive evidence is decisive; a negative snapshot cannot rule out an in-flight or lost reply. */
+    private suspend fun reconcileTerminalJobWake(wake: TerminalJobWake): TerminalJobWakeOutcome {
+        val jobs = TerminalRuntime.backgroundJobs(appContext)
+        if (jobs.wakeDispatch(wake) == TerminalJobWakeDispatch.Accepted) return TerminalJobWakeOutcome.Duplicate
+        val dao = EtaDatabase.get(appContext).runtimeRunDao()
+        val runId = wake.runId
+        suspend fun hasDurableEvidence() = dao.uiRunHandoffPayloads(runId).any {
+            AgentUiHandoffPayload.from(it).conversationId == wake.conversationId
+        } || AgentConversationStore.hasAppliedRun(appContext, wake.conversationId, runId)
+        if (!hasDurableEvidence()) {
+            val active = runInterruptible { AgentRuntimeClient(appContext, AndroidAgentLogger).queryActiveRuns() }
+            val running = (active as? AgentRuntimeClient.ActiveRunsQuery.Known)?.runs.orEmpty().any {
+                it.runId == runId && it.conversationId == wake.conversationId &&
+                    it.handoffSource == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE &&
+                    it.phase != AgentRuntimeWire.RunPhase.Preparing && it.phase != AgentRuntimeWire.RunPhase.Committing
+            }
+            if (!running && !hasDurableEvidence() && jobs.wakeDispatch(wake) != TerminalJobWakeDispatch.Accepted) {
+                return TerminalJobWakeOutcome.Unknown
+            }
+        }
+        writeWakeDispatch(wake, TerminalJobWakeDispatch.Accepted)
+        return TerminalJobWakeOutcome.Duplicate
+    }
+
+    private fun writeWakeDispatch(wake: TerminalJobWake, next: TerminalJobWakeDispatch): Boolean = try {
+        TerminalRuntime.backgroundJobs(appContext).updateWakeDispatch(wake, next).also { saved ->
+            if (!saved) AndroidAgentLogger.warn("Terminal wake dispatch state not stored: state=$next")
+        }
+    } catch (failure: Exception) {
+        AndroidAgentLogger.warn("Terminal wake dispatch state failed: state=$next type=${failure.safeLogType()}")
+        false
+    }
+
+    private fun dispatchTerminalJobWake(wake: TerminalJobWake) {
+        val id = wake.conversationId
+        if (!isTerminalJobWakeTarget(id)) {
+            finishTerminalJobWake(wake, TerminalJobWakeOutcome.Unavailable)
+            return
+        }
+        val state = conversationsById.getValue(id)
+        if (!state.isConversationLoaded || state.isStreaming || state.isCompacting || persistencePaused ||
+            branchingConversationId == id || runStore.activeRunId(id) != null || state.messages.any { it.id == wake.messageId }
+        ) {
+            finishTerminalJobWake(wake, TerminalJobWakeOutcome.Retry)
+            return
+        }
+        val started = dispatchMessageToConversation(
+            conversationId = id,
+            state = state,
+            prompt = wake.prompt,
+            pendingImages = emptyList(),
+            pendingFileReferences = emptyList(),
+            editBoundary = null,
+            preserveCurrentDraft = true,
+            runId = wake.runId,
+            terminalWake = wake,
+        )
+        if (started == null) finishTerminalJobWake(wake, TerminalJobWakeOutcome.Retry)
+    }
+
+    private fun settleUnsentTerminalJobWake(
+        wake: TerminalJobWake,
+        result: AgentRuntimeWire.RunResult,
+        armed: Boolean,
+        outcome: TerminalJobWakeOutcome = TerminalJobWakeOutcome.Retry,
+    ) {
+        if (!runStore.beginSettlement(wake.runId)) return
+        val id = wake.conversationId
+        conversationsById[id]?.let { current ->
+            updateConversation(id, current.copy(
+                messages = current.messages.filterNot { it.id == wake.messageId },
+                history = current.history.filterNot { it.messageId == wake.messageId },
+                journal = current.journal.filterNot { it.messageId == wake.messageId },
+            ), updateTimestamp = false)
+        }
+        // No terminal result to ACK. ACKing this stable ID would suppress the outbox for the next attempt.
+        persistRunResult(wake.runId, id, result.copy(contextSnapshotRef = ""), acknowledgeRuntimeResult = false,
+            explicitlyStoppedByUser = runStore.wasStoppedByUser(wake.runId), resumeQueue = true,
+            onSettled = { saved ->
+                // Clear the send guard only after the provisional turn is durably removed.
+                val retryable = !armed || (saved && withContext(Dispatchers.IO) {
+                    writeWakeDispatch(wake, TerminalJobWakeDispatch.Ready)
+                })
+                finishTerminalJobWake(wake, if (retryable) outcome else TerminalJobWakeOutcome.Unknown)
+            })
+    }
+
+    private fun finishTerminalJobWake(wake: TerminalJobWake, outcome: TerminalJobWakeOutcome) {
+        pendingTerminalJobWakes.remove(wake.runId)?.complete(outcome)
+    }
+
+    private fun releaseQueuedTerminalJobWakes(conversationId: String, outcome: TerminalJobWakeOutcome) {
+        val state = conversationsById[conversationId] ?: return
+        val wakes = state.queuedMessages.mapNotNull { it.terminalJobWake }
+        if (wakes.isEmpty()) return
+        updateConversation(conversationId, state.copy(queuedMessages = state.queuedMessages.filter { it.terminalJobWake == null }),
+            updateTimestamp = false)
+        wakes.forEach { finishTerminalJobWake(it, outcome) }
     }
 
     private fun submitOrQueueCurrentMessage(
@@ -1807,6 +2044,7 @@ internal class AgentAppState(
         immediateInterrupt: Boolean,
     ) {
         if (!homeState.isConversationLoaded || homeState.isCompacting ||
+            (homeState.isStreaming && homeState.messageEdit != null) ||
             selectedConversationId in pendingConversationDeletes) return
         val prompt = (submittedText ?: homeState.input).trim()
         val pendingImages = homeState.pendingImages
@@ -1971,6 +2209,11 @@ internal class AgentAppState(
         item: QueuedMessageUi,
     ) {
         val targetConversationId = conversationId ?: return
+        item.terminalJobWake?.let { wake ->
+            if (wake.conversationId == targetConversationId) dispatchTerminalJobWake(wake)
+            else finishTerminalJobWake(wake, TerminalJobWakeOutcome.Unavailable)
+            return
+        }
         if (targetConversationId in pendingConversationDeletes) return
         val state = conversationsById[targetConversationId] ?: return
         if (state.isStreaming || state.isCompacting) return
@@ -2008,10 +2251,11 @@ internal class AgentAppState(
         pendingFileReferences: List<PendingFileReferenceUi>,
         editBoundary: AgentConversationRevisionReducer.Boundary?,
         preserveCurrentDraft: Boolean = false,
-    ) {
+        runId: String = "run-${UUID.randomUUID()}",
+        terminalWake: TerminalJobWake? = null,
+    ): Deferred<Boolean>? {
         val fileReferences = pendingFileReferences.map { it.reference }
         val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences)
-        val runId = "run-${UUID.randomUUID()}"
         val userMessage = UserMessageUi(
             id = editBoundary?.userMessage?.id ?: "user-$runId",
             content = runtimePrompt,
@@ -2072,7 +2316,7 @@ internal class AgentAppState(
         if (selectedConversationId == conversationId) {
             conversationPaneState = conversationPaneState.copy(selectedConversationId = conversationId)
         }
-        launchConversationRun(
+        return launchConversationRun(
             conversationId = conversationId,
             runId = runId,
             prompt = runtimePrompt,
@@ -2081,11 +2325,7 @@ internal class AgentAppState(
             userHistoryMessage = userHistoryMessage,
             messages = messages,
             state = if (preserveCurrentDraft) {
-                state.copy(
-                    history = history,
-                    journal = editBoundary?.journalPrefix ?: state.journal,
-                    messageEdit = null,
-                )
+                state
             } else {
                 state.copy(
                     history = history,
@@ -2097,6 +2337,8 @@ internal class AgentAppState(
                 )
             },
             reasoningEffort = state.reasoningEffort,
+            preserveMessageEdit = preserveCurrentDraft,
+            terminalWake = terminalWake,
         )
     }
 
@@ -2298,8 +2540,10 @@ internal class AgentAppState(
         reasoningEffort: ReasoningEffort,
         operation: String = AgentRuntimeWire.OP_CHAT,
         rewriteTargetMessageId: String? = null,
-    ) {
-        if (conversationId in pendingConversationDeletes || !runStore.register(runId, conversationId)) return
+        preserveMessageEdit: Boolean = false,
+        terminalWake: TerminalJobWake? = null,
+    ): Deferred<Boolean>? {
+        if (conversationId in pendingConversationDeletes || !runStore.register(runId, conversationId)) return null
         // 发送即绑定：会话记住本轮实际使用的模型，回落到默认模型时也随之更新。
         val runModelId = state.effectiveModelId
         val runReasoningEffort = providers.enabledModel(runModelId)?.let { (provider, model) ->
@@ -2315,18 +2559,23 @@ internal class AgentAppState(
                 journal = state.journal.ifEmpty { state.history } + listOfNotNull(userHistoryMessage),
                 isCompacting = operation == AgentRuntimeWire.OP_COMPACT,
                 messages = messages,
-                messageEdit = null,
+                messageEdit = state.messageEdit.takeIf { preserveMessageEdit },
             )
         )
         refreshConversationSummaries()
         val initialPersistence = persistConversations()
+        val wakePending = terminalWake?.let { pendingTerminalJobWakes.getValue(runId) }
+        fun failBeforeRuntime(result: AgentRuntimeWire.RunResult) {
+            if (terminalWake == null) applyRunResult(runId, result)
+            else settleUnsentTerminalJobWake(terminalWake, result, armed = false,
+                outcome = if (isStoppedResultError(result.error)) TerminalJobWakeOutcome.Cancelled else TerminalJobWakeOutcome.Retry)
+        }
 
         val preparationJob = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             // write-ahead：用户消息未提交前不把可能产生副作用的 run 交给 Runtime。
             if (!initialPersistence.await()) {
                 withContext(Dispatchers.Main) {
-                    applyRunResult(
-                        runId,
+                    failBeforeRuntime(
                         AgentRuntimeWire.RunResult(
                             runId = runId,
                             ok = false,
@@ -2360,7 +2609,7 @@ internal class AgentAppState(
                         "Character preparation failed: type=${failure.safeLogType()}"
                     }
                     withContext(Dispatchers.Main) {
-                        applyRunResult(runId, AgentRuntimeWire.RunResult(runId, false, "", appContext.getString(R.string.ui_misc_character_prepare_failed),
+                        failBeforeRuntime(AgentRuntimeWire.RunResult(runId, false, "", appContext.getString(R.string.ui_misc_character_prepare_failed),
                             operation = operation, rewriteTargetMessageId = rewriteTargetMessageId))
                     }
                     return@launch
@@ -2380,8 +2629,7 @@ internal class AgentAppState(
             )
             if (config == null) {
                 withContext(Dispatchers.Main) {
-                    applyRunResult(
-                        runId,
+                    failBeforeRuntime(
                         AgentRuntimeWire.RunResult(
                             runId = runId,
                             ok = false,
@@ -2402,31 +2650,31 @@ internal class AgentAppState(
             }
             if (withContext(Dispatchers.Main) { runStore.isStopRequested(runId) }) {
                 withContext(Dispatchers.Main) {
-                    applyRunResult(runId, AgentRuntimeWire.RunResult(runId, false, "", "已停止", operation = operation))
+                    failBeforeRuntime(AgentRuntimeWire.RunResult(runId, false, "", "已停止", operation = operation))
                 }
                 return@launch
             }
-            val result = runInterruptible {
-                AgentRuntimeClient(appContext, AndroidAgentLogger).run(
-                    request = AgentRuntimeWire.RunRequest(
-                        operation = operation,
-                        rewriteTargetMessageId = rewriteTargetMessageId,
-                        runId = runId,
-                        prompt = prompt,
-                        config = config,
-                        images = modelImages,
-                        history = history,
-                        handoff = AgentRuntimeWire.EntryHandoff(
-                            id = runId,
-                            source = AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE,
-                            payload = conversationId,
-                        ),
-                    ),
-                    onEvent = { event -> enqueueRunEvent(runId, event) },
-                )
-            }
-            withContext(Dispatchers.Main) {
-                applyRunResult(runId, result, acknowledgeRuntimeResult = true)
+            val request = AgentRuntimeWire.RunRequest(
+                operation = operation,
+                rewriteTargetMessageId = rewriteTargetMessageId,
+                runId = runId,
+                prompt = prompt,
+                config = config,
+                images = modelImages,
+                history = history,
+                handoff = AgentRuntimeWire.EntryHandoff(
+                    id = runId,
+                    source = AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE,
+                    payload = conversationId,
+                ),
+            )
+            val client = AgentRuntimeClient(appContext, AndroidAgentLogger)
+            val onEvent: (AgentEvent) -> Unit = { event -> enqueueRunEvent(runId, event) }
+            if (terminalWake == null) {
+                val result = runInterruptible { client.run(request, onEvent) }
+                withContext(Dispatchers.Main) { applyRunResult(runId, result, acknowledgeRuntimeResult = true) }
+            } else {
+                runTerminalWakeRequest(terminalWake, request, client, onEvent, checkNotNull(wakePending))
             }
         }
         runStore.observe(runId, preparationJob)
@@ -2439,17 +2687,85 @@ internal class AgentAppState(
             }
             if (!acquired) {
                 preparationJob.cancel()
-                applyRunResult(runId, AgentRuntimeWire.RunResult(
+                failBeforeRuntime(AgentRuntimeWire.RunResult(
                     runId = runId,
                     ok = false,
                     content = "",
                     error = appContext.getString(R.string.capability_background_failed),
                 ))
-                return
+                return initialPersistence
             }
             preparationJob.invokeOnCompletion { AgentExecutionService.release(leaseId) }
         }
         preparationJob.start()
+        return initialPersistence
+    }
+
+    /** Called only after the input turn's normal write-ahead transaction succeeds. */
+    private suspend fun runTerminalWakeRequest(
+        wake: TerminalJobWake,
+        request: AgentRuntimeWire.RunRequest,
+        client: AgentRuntimeClient,
+        onEvent: (AgentEvent) -> Unit,
+        pending: CompletableDeferred<TerminalJobWakeOutcome>,
+    ) {
+        val runId = wake.runId
+        // After this barrier an interruption is ambiguous, even if the user edits/deletes the chat row.
+        if (!writeWakeDispatch(wake, TerminalJobWakeDispatch.InFlight)) {
+            val canRollBack = runCatching { TerminalRuntime.backgroundJobs(appContext).wakeDispatch(wake) }
+                .map { it == null || it == TerminalJobWakeDispatch.Ready }.getOrDefault(false)
+            withContext(Dispatchers.Main) {
+                val failed = AgentRuntimeWire.RunResult(runId, false, "")
+                if (canRollBack) settleUnsentTerminalJobWake(wake, failed, armed = false)
+                else {
+                    finishTerminalJobWake(wake, TerminalJobWakeOutcome.Unknown)
+                    applyRunResult(runId, failed.copy(contextSnapshotRef = runId))
+                }
+            }
+            return
+        }
+        if (withContext(Dispatchers.Main) { runStore.isStopRequested(runId) }) {
+            withContext(Dispatchers.Main) {
+                settleUnsentTerminalJobWake(wake, AgentRuntimeWire.RunResult(runId, false, "", LEGACY_STOPPED_ERROR),
+                    armed = true, outcome = TerminalJobWakeOutcome.Cancelled)
+            }
+            return
+        }
+        val admitted = AtomicBoolean(false)
+        val result = runInterruptible {
+            client.runTerminalJobWake(request, onAdmitted = {
+                admitted.set(true)
+                scope.launch(Dispatchers.IO) {
+                    writeWakeDispatch(wake, TerminalJobWakeDispatch.Accepted)
+                    pending.complete(TerminalJobWakeOutcome.Submitted)
+                }
+            }, onEvent = onEvent)
+        }
+        if (result.notAdmitted && !admitted.get()) {
+            withContext(Dispatchers.Main) { settleUnsentTerminalJobWake(wake, result, armed = true) }
+            return
+        }
+        val accepted = admitted.get() || (result.runId == runId && result.contextSnapshotRef.isBlank())
+        val outcome = if (accepted) {
+            writeWakeDispatch(wake, TerminalJobWakeDispatch.Accepted)
+            TerminalJobWakeOutcome.Submitted
+        } else {
+            val reconciled = try {
+                withTimeoutOrNull(TERMINAL_WAKE_PREPARE_TIMEOUT_MS) { reconcileTerminalJobWake(wake) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AndroidAgentLogger.warn("Terminal wake reconciliation failed: type=${failure.safeLogType()}")
+                null
+            }
+            if (reconciled == TerminalJobWakeOutcome.Duplicate) TerminalJobWakeOutcome.Submitted else TerminalJobWakeOutcome.Unknown
+        }
+        withContext(Dispatchers.Main) {
+            finishTerminalJobWake(wake, outcome)
+            // Transport failures are not terminal Runtime results. Leave any real result recoverable.
+            val settled = if (result.runId == runId) result else result.copy(contextSnapshotRef = runId)
+            applyRunResult(runId, settled, acknowledgeRuntimeResult = true)
+        }
     }
 
     private fun List<PendingImageUi>.toHistoryImages(): List<AgentModelClient.ModelImage> =
@@ -2692,6 +3008,7 @@ internal class AgentAppState(
         acknowledgeRuntimeResult: Boolean,
         explicitlyStoppedByUser: Boolean,
         resumeQueue: Boolean,
+        onSettled: (suspend (Boolean) -> Unit)? = null,
     ) {
         var acknowledged = !acknowledgeRuntimeResult
         val saved = persistConversations(
@@ -2705,6 +3022,7 @@ internal class AgentAppState(
         )
         scope.launch {
             val resultSaved = saved.await() && result.contextSnapshotRef.isBlank()
+            onSettled?.invoke(resultSaved)
             val stoppedDuringSettlement = runStore.wasStoppedByUser(runId)
             setConversationStreaming(runId, false)
             runStore.remove(runId)
@@ -2714,19 +3032,25 @@ internal class AgentAppState(
                     deleteSettledConversation(conversationId)
                 } else {
                     abortPendingConversationDelete(conversationId)
+                    releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
                 }
                 return@launch
             }
-            if (!resultSaved || !resumeQueue || runStore.activeRunId(conversationId) != null) return@launch
+            if (!resultSaved || !resumeQueue) {
+                releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
+                return@launch
+            }
+            if (runStore.activeRunId(conversationId) != null) return@launch
             if (acknowledgeRuntimeResult && result.operation == AgentRuntimeWire.OP_CHAT &&
                 result.ok && result.content.isNotBlank()
             ) {
                 maybeGenerateConversationTitle(conversationId, result.content)
             }
+            val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
+                (!result.ok && isStoppedResultError(result.error))
+            if (stoppedByUser) releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
             val finishedState = conversationsById[conversationId]
             if (finishedState != null && finishedState.queuedMessages.isNotEmpty()) {
-                val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
-                    (!result.ok && isStoppedResultError(result.error))
                 val (afterPopState, nextQueued) = AgentMessageQueueReducer.pollNextToSendAfterRun(
                     state = finishedState,
                     stoppedByUser = stoppedByUser,
@@ -2734,6 +3058,10 @@ internal class AgentAppState(
                 updateConversation(conversationId, afterPopState, updateTimestamp = false)
                 if (nextQueued != null) {
                     dispatchQueuedMessage(conversationId, nextQueued)
+                    // A blocked ordinary queue item (e.g. file tools disabled) cannot drive another settlement.
+                    if (runStore.activeRunId(conversationId) == null) {
+                        releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
+                    }
                 }
             }
         }
@@ -2982,6 +3310,7 @@ internal class AgentAppState(
     }
 
     private companion object {
+        const val TERMINAL_WAKE_PREPARE_TIMEOUT_MS = 15_000L
         const val MAX_TITLE_CHARS = 24
         const val LEGACY_STOPPED_ERROR = "已停止"
         const val SYNTHETIC_STATUS_STOPPED = "eta_status:stopped"

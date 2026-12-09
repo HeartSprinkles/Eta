@@ -58,8 +58,21 @@ internal class AgentRuntimeClient(
     fun run(
         request: AgentRuntimeWire.RunRequest,
         onEvent: (AgentEvent) -> Unit
+    ): AgentRuntimeWire.RunResult = runInternal(request, onEvent, onWakeAdmitted = null)
+
+    fun runTerminalJobWake(
+        request: AgentRuntimeWire.RunRequest,
+        onAdmitted: () -> Unit,
+        onEvent: (AgentEvent) -> Unit,
+    ): AgentRuntimeWire.RunResult = runInternal(request, onEvent, onWakeAdmitted = onAdmitted)
+
+    private fun runInternal(
+        request: AgentRuntimeWire.RunRequest,
+        onEvent: (AgentEvent) -> Unit,
+        onWakeAdmitted: (() -> Unit)?,
     ): AgentRuntimeWire.RunResult {
         val resultLatch = CountDownLatch(1)
+        val wakeReplyLatch = if (onWakeAdmitted == null) null else CountDownLatch(1)
         val resultRef = AgentResultMailbox()
         val preparedImagesRef = AtomicReference<AgentRuntimeImageTransfer.PreparedImages?>()
         val clientMessenger = Messenger(
@@ -68,9 +81,16 @@ internal class AgentRuntimeClient(
                 onResult = { result ->
                     resultRef.set(result)
                     resultLatch.countDown()
+                    wakeReplyLatch?.countDown()
                 },
                 onRequestIngested = {
                     preparedImagesRef.getAndSet(null)?.close()
+                },
+                onWakeAdmitted = { id ->
+                    if (id == request.runId) {
+                        onWakeAdmitted?.invoke()
+                        wakeReplyLatch?.countDown()
+                    }
                 },
             )
         )
@@ -81,6 +101,7 @@ internal class AgentRuntimeClient(
                 false,
                 "",
                 AppStrings.get(R.string.runtime_err_bind_failed, "Agent Runtime 服务绑定失败"),
+                notAdmitted = onWakeAdmitted != null,
             )
         val serviceMessenger = lease.messenger
         val deathRecipient = IBinder.DeathRecipient {
@@ -98,8 +119,10 @@ internal class AgentRuntimeClient(
                 )
                 resultLatch.countDown()
             }
+            wakeReplyLatch?.countDown()
         }
 
+        var sendAttempted = false
         try {
             lease.binder.linkToDeath(deathRecipient, 0)
             val msg = Message.obtain(null, AgentRuntimeWire.MSG_START_RUN)
@@ -107,7 +130,12 @@ internal class AgentRuntimeClient(
             val preparedImages = AgentRuntimeImageTransfer.prepare(context, request.images)
             preparedImagesRef.set(preparedImages)
             msg.data = AgentRuntimeWire.toBundle(request, preparedImages.images, context.cacheDir)
+            sendAttempted = true
             AgentWireText.send(serviceMessenger, msg)
+            // Only the wake admission handshake is bounded. A long, acknowledged run is not cancelled.
+            if (wakeReplyLatch?.await(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) == false) {
+                return AgentRuntimeWire.RunResult(request.runId, false, "", contextSnapshotRef = request.runId)
+            }
             // 最终结果或 Binder 断连负责唤醒；正常长任务不因客户端等待时长被取消。
             resultLatch.await()
             return resultRef.get()?.let(AgentRuntimeWire::runResultFromBundle)
@@ -119,7 +147,7 @@ internal class AgentRuntimeClient(
                 )
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
-            runCatching {
+            if (sendAttempted || onWakeAdmitted == null) runCatching {
                 val cancelMessage = Message.obtain(null, AgentRuntimeWire.MSG_CANCEL)
                 cancelMessage.data = AgentRuntimeWire.ackBundle(request.runId)
                 serviceMessenger.send(cancelMessage)
@@ -130,12 +158,14 @@ internal class AgentRuntimeClient(
                 "",
                 AppStrings.get(R.string.runtime_err_wait_interrupted, "Agent Runtime 等待被中断"),
                 contextSnapshotRef = request.runId,
+                notAdmitted = onWakeAdmitted != null && !sendAttempted,
             )
         } catch (throwable: Throwable) {
             logger.warn("Agent runtime start request failed: type=${throwable.safeLogType()}")
             return AgentRuntimeWire.RunResult(
                 runId = request.runId,
                 contextSnapshotRef = request.runId,
+                notAdmitted = onWakeAdmitted != null && !sendAttempted,
                 ok = false,
                 content = "",
                 error = when (throwable) {
@@ -265,7 +295,7 @@ internal class AgentRuntimeClient(
         val receiver = Messenger(ClientHandler(onEvent = {}, onResult = {
             mailbox.set(it)
             received.countDown()
-        }, onRequestIngested = {}))
+        }, onRequestIngested = {}, onWakeAdmitted = {})) // Reading a completed result never submits a wake.
         service.send(Message.obtain(null, AgentRuntimeWire.MSG_READ_CONTEXT_RESULT).apply {
             replyTo = receiver
             data = AgentRuntimeWire.ackBundle(completed.result.runId).apply {
@@ -405,6 +435,7 @@ internal class AgentRuntimeClient(
         private val onEvent: (AgentEvent) -> Unit,
         private val onResult: (Bundle) -> Unit,
         private val onRequestIngested: () -> Unit,
+        private val onWakeAdmitted: (String) -> Unit,
     ) : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
@@ -417,6 +448,7 @@ internal class AgentRuntimeClient(
                 }
 
                 AgentRuntimeWire.MSG_REQUEST_INGESTED -> onRequestIngested()
+                AgentRuntimeWire.MSG_WAKE_ADMITTED -> onWakeAdmitted(AgentRuntimeWire.runIdFromBundle(msg.data ?: return))
             }
         }
     }

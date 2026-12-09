@@ -54,6 +54,7 @@ internal class AgentLoop(
     private val purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
     private val roleplayContext: RoleplayRunContext? = null,
     initialSupplementIndex: Int = 0,
+    private val nowNanos: () -> Long = System::nanoTime,
 ) {
     data class Result(
         val content: String,
@@ -155,13 +156,12 @@ internal class AgentLoop(
             )
             var roundInputTokens: Int? = null
             var roundUsage: AgentTokenUsage? = null
-            var stepStartedAtMs = monotonicNowMs()
-            var firstTokenAtMs: Long? = null
+            val requestTimer = ModelRequestTimer(nowNanos)
             var lastTextBlockIndex: Int? = null
             var lastTextBlockChars = 0
             val reasoningLengthBeforeRound = accumulatedReasoning.length
-            val completedRound = try {
-                modelRetry.complete(
+            val (completedRound, requestTiming) = try {
+                val response = modelRetry.complete(
                     initialRound = round,
                     request = ProviderRequest(config, requestMessages, roundTools, sessionId, purpose, pendingToolResultImages),
                     provider = provider,
@@ -170,8 +170,7 @@ internal class AgentLoop(
                         if (event is AgentEvent.RoundStarted) {
                             roundInputTokens = null
                             roundUsage = null
-                            stepStartedAtMs = monotonicNowMs()
-                            firstTokenAtMs = null
+                            requestTimer.startAttempt()
                             lastTextBlockIndex = null
                             lastTextBlockChars = 0
                         }
@@ -189,15 +188,11 @@ internal class AgentLoop(
                                 ),
                             )
                         }
+                        requestTimer.observe(providerEvent)
                         if (providerEvent is ProviderEvent.RequestStarted) {
-                            stepStartedAtMs = monotonicNowMs()
-                            firstTokenAtMs = null
-                        }
-                        if (firstTokenAtMs == null &&
-                            providerEvent is ProviderEvent.BlockDelta &&
-                            providerEvent.delta.isNotEmpty()
-                        ) {
-                            firstTokenAtMs = monotonicNowMs()
+                            // OAuth recovery can send a new request inside one provider invocation.
+                            roundUsage = null
+                            roundInputTokens = null
                         }
                         if (providerEvent is ProviderEvent.Usage) {
                             roundUsage = providerEvent.usage
@@ -234,18 +229,15 @@ internal class AgentLoop(
                         }
                     },
                     discardAttemptReasoning = { accumulatedReasoning.setLength(reasoningLengthBeforeRound) },
-                ).also { response ->
-                    rejectContentFilter(response.response)
-                    if (purpose == ProviderRequestPurpose.CHAT) validateChatResponse(response.response)
-                }
+                )
+                val timing = requestTimer.finish()
+                rejectContentFilter(response.response)
+                if (purpose == ProviderRequestPurpose.CHAT) validateChatResponse(response.response)
+                response to timing
             } finally {
                 // 同一回合的重试仍需原始观察；整个回合结束后才移除截图。
                 clearPendingToolImages()
             }
-            val completedAtMs = monotonicNowMs()
-            val stepLlmMs = (completedAtMs - stepStartedAtMs).coerceAtLeast(0L)
-            val stepTtftMs = firstTokenAtMs?.let { (it - stepStartedAtMs).coerceAtLeast(0L) }
-            val stepDecodeMs = firstTokenAtMs?.let { (completedAtMs - it).coerceAtLeast(0L) }
             context.observeInputTokens(roundInputTokens)
             round = completedRound.round
             val providerResponse = completedRound.response
@@ -291,9 +283,7 @@ internal class AgentLoop(
                 )
             )
             val accumulatedUsage = turnMetrics.recordStep(
-                stepLlmMs = stepLlmMs,
-                stepTtftMs = stepTtftMs,
-                stepDecodeMs = stepDecodeMs,
+                timing = requestTiming,
                 stepUsage = roundUsage,
                 stepPromptTokens = roundInputTokens,
             )
@@ -778,83 +768,5 @@ internal class AgentLoop(
             AssistantBlockKind.TOOL_CALL -> AgentEvent.AssistantBlockKind.TOOL_CALL
         }
 
-    private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
-
-    private class TurnMetricsAccumulator {
-        private var stepCount: Int = 0
-        private var llmMs: Long = 0L
-        private var toolMs: Long = 0L
-        private var ttftMs: Long = 0L
-        private var ttftSteps: Int = 0
-        private var decodeMs: Long = 0L
-        private var decodeTokens: Int = 0
-        private var contextTokens: Int? = null
-        private var inputTokens: Int? = null
-        private var outputTokens: Int? = null
-        private var reasoningTokens: Int? = null
-        private var cachedTokens: Int? = null
-        private var cacheWriteTokens: Int? = null
-
-        fun reset() {
-            stepCount = 0
-            llmMs = 0L
-            toolMs = 0L
-            ttftMs = 0L
-            ttftSteps = 0
-            decodeMs = 0L
-            decodeTokens = 0
-            contextTokens = null
-            inputTokens = null
-            outputTokens = null
-            reasoningTokens = null
-            cachedTokens = null
-            cacheWriteTokens = null
-        }
-
-        fun recordStep(
-            stepLlmMs: Long,
-            stepTtftMs: Long?,
-            stepDecodeMs: Long?,
-            stepUsage: AgentTokenUsage?,
-            stepPromptTokens: Int? = null,
-        ): AgentTokenUsage {
-            stepCount += 1
-            llmMs += stepLlmMs.coerceAtLeast(0L)
-            if (stepTtftMs != null) {
-                ttftMs += stepTtftMs.coerceAtLeast(0L)
-                ttftSteps += 1
-            }
-            val stepOut = stepUsage?.outputTokens
-            if (stepDecodeMs != null && stepOut != null && stepOut > 0) {
-                decodeMs += stepDecodeMs.coerceAtLeast(0L)
-                decodeTokens += stepOut
-            }
-            stepUsage?.contextTokens?.let { contextTokens = it }
-            (stepPromptTokens ?: stepUsage?.inputTokens)?.let { inputTokens = (inputTokens ?: 0) + it }
-            stepUsage?.outputTokens?.let { outputTokens = (outputTokens ?: 0) + it }
-            stepUsage?.reasoningTokens?.let { reasoningTokens = (reasoningTokens ?: 0) + it }
-            stepUsage?.cachedTokens?.let { cachedTokens = (cachedTokens ?: 0) + it }
-            stepUsage?.cacheWriteTokens?.let { cacheWriteTokens = (cacheWriteTokens ?: 0) + it }
-            return AgentTokenUsage(
-                contextTokens = contextTokens,
-                inputTokens = inputTokens,
-                outputTokens = outputTokens,
-                reasoningTokens = reasoningTokens,
-                cachedTokens = cachedTokens,
-                cacheWriteTokens = cacheWriteTokens,
-                requestKind = AgentTokenUsage.REQUEST_KIND_CHAT,
-                stepCount = stepCount.takeIf { it > 0 },
-                llmMs = llmMs.takeIf { stepCount > 0 },
-                toolMs = toolMs.takeIf { it > 0L },
-                ttftMs = ttftMs.takeIf { ttftSteps > 0 },
-                ttftSteps = ttftSteps.takeIf { it > 0 },
-                decodeMs = decodeMs.takeIf { decodeTokens > 0 && it > 0L },
-                decodeTokens = decodeTokens.takeIf { decodeMs > 0L && it > 0 },
-            )
-        }
-
-        fun recordToolMs(elapsedMs: Long) {
-            toolMs += elapsedMs.coerceAtLeast(0L)
-        }
-    }
+    private fun monotonicNowMs(): Long = nowNanos() / 1_000_000L
 }

@@ -110,9 +110,12 @@ internal class AgentRunMessageProjector(
             message is AgentMessageUi && isAssistantMessageForRound(message.id, runId, round)
         }
         if (targetIndex < 0) return messages
+        // A successful cumulative usage event already includes successful steps before a retry.
+        val includesPriorSteps = (usage.stepCount ?: 0) > 1
         val turnStartIndex = messages.indexOfLast { message ->
             message is UserMessageUi ||
-                (message is SystemNoticeMessageUi && message.code == SystemNoticeCode.ModelRetry && message.id.startsWith("assistant-$runId-retry-"))
+                (!includesPriorSteps && message is SystemNoticeMessageUi &&
+                    message.code == SystemNoticeCode.ModelRetry && message.id.startsWith("assistant-$runId-retry-"))
         }
         return messages.mapIndexed { index, message ->
             when {
@@ -852,4 +855,5 @@ internal fun AgentTokenUsage.toUi(): TokenUsageUi =
         ttftSteps = ttftSteps,
         decodeMs = decodeMs,
         decodeTokens = decodeTokens,
+        speedMetrics = speedMetrics,
     )

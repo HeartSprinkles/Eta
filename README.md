@@ -2,6 +2,8 @@
 
 **简体中文** | [English](README_EN.md)
 
+> 本仓库是 `HeartSprinkles/Eta` 定制 fork：在纯净 `upstream-tracking` 之上维护线性的 `custom-main`。见 [维护流程](.github/UPSTREAM_SYNC.md) 与 [独有功能清单](.github/FORK_FEATURES.md)。正式安装包为 `io.github.mangi.etafork`，默认 Debug 为 `io.github.mangi.etafork.debug`，与上游独立安装且不自动继承旧包数据；namespace 与实现类名不变。以下保留上游项目介绍与上游下载链接，本改动不发布正式 APK。
+
 [![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
 [![GitHub Releases 累计下载量](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
 ![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
@@ -100,6 +102,8 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 4. （可选，Root / LSPosed 设备）授予 Eta Root 权限，并在 LSPosed 管理器中激活 Eta 模块、勾选对应作用域后重启手机。
 
 > **隐私提示**：任务所需的上下文、图片与工具结果会发送至你配置的模型服务；敏感工具与 MCP 的原始结果不会写入本地聊天记录，并支持对话导出与整库备份迁移。
+
+在本 fork 当前源码中，模型请求文本不再自动脱敏。请勿在模型输入中粘贴凭据或不希望发给服务商的敏感信息。
 
 ## 更多文档
 

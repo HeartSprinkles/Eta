@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -54,11 +55,13 @@ import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
+import io.github.mangi.eta.ui.TerminalJobWakeRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.chat.TerminalWakeComposerGuard
 import io.github.mangi.eta.ui.model.AgentHomeAction
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentSkillsAction
@@ -128,6 +131,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.mangi.eta.ui.state.AgentAppState
 import io.github.mangi.eta.ui.state.ArchivedConversationRequest
+import io.github.mangi.eta.ui.state.TerminalJobWakeOutcome
 import io.github.mangi.eta.ui.state.CharacterLibraryViewModel
 import io.github.mangi.eta.ui.state.CommunityCatalogViewModel
 import io.github.mangi.eta.ui.state.ConversationMarkdownExporter
@@ -145,6 +149,8 @@ fun AgentAppRoot(
     onArchivedConversationOpened: () -> Unit = {},
     requestedScheduledTaskId: String? = null,
     onScheduledTaskOpened: () -> Unit = {},
+    requestedTerminalJobWakes: List<TerminalJobWakeRequest> = emptyList(),
+    onTerminalJobWakeHandled: (TerminalJobWakeRequest) -> Unit = {},
     sharedContent: IncomingShareRequest? = null,
     onSharedContentAccepted: () -> Unit = {},
     openSpeechSettings: Boolean = false,
@@ -157,6 +163,8 @@ fun AgentAppRoot(
     val resources = LocalResources.current
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
+    val navigator = remember(backStack) { AgentNavigator(backStack) }
+    LaunchedEffect(navigator) { navigator.removeRetiredRoutes() }
     LaunchedEffect(openSpeechSettings) {
         if (openSpeechSettings) {
             if (backStack.lastOrNull() != AppRoute.SpeechSettings) backStack.add(AppRoute.SpeechSettings)
@@ -169,7 +177,6 @@ fun AgentAppRoot(
             onTerminalOpened()
         }
     }
-    val navigator = remember(backStack) { AgentNavigator(backStack) }
     var navigationResetKey by rememberSaveable { mutableIntStateOf(0) }
     val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
@@ -242,6 +249,21 @@ fun AgentAppRoot(
         }
     }
     val focusManager = LocalFocusManager.current
+    val terminalWakeComposer = remember { TerminalWakeComposerGuard() }
+    var terminalWakeLinks by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var terminalWakePreview by rememberSaveable { mutableStateOf<String?>(null) }
+    val sharePending by rememberUpdatedState(sharedContent != null)
+    var navigationVersion by remember { mutableIntStateOf(0) }
+
+    fun openTerminalWakeConversation(id: String): Boolean {
+        // A non-chat screen may have unrelated unsaved work as well. Its preview does not change routes.
+        if (backStack.lastOrNull() != AppRoute.Home || sharePending || messageDeleteTarget != null ||
+            messageRegenerateTarget != null || conversationRenameTarget != null || conversationDeleteTarget != null ||
+            !agentState.openTerminalJobWakeConversation(id, terminalWakeComposer.canLeave())
+        ) return false
+        conversationPaneOpen = false
+        return true
+    }
 
     LaunchedEffect(Unit) {
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
@@ -255,6 +277,45 @@ fun AgentAppRoot(
             navigator.popToHome()
         }
         onArchivedConversationOpened()
+    }
+
+    // A second tap must not cancel an in-flight request, and acknowledgements only remove their own entry.
+    for (request in requestedTerminalJobWakes) key(request) {
+        var offeredNavigation by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(request) {
+            val routeAtTap = backStack.toList()
+            val navigationAtTap = navigationVersion
+            val paneAtTap = conversationPaneOpen
+            val selectionAtTap = agentState.terminalWakeNavigationVersion
+            val conversationAtTap = agentState.conversationPaneState.selectedConversationId
+            val outcome = agentState.submitTerminalJobWake(request, onVerified = { id ->
+                if (!offeredNavigation) {
+                    offeredNavigation = true
+                    // Decide once at verification, never after queueing, loading or reaching a terminal result.
+                    val stayed = backStack.toList() == routeAtTap && navigationVersion == navigationAtTap &&
+                        conversationPaneOpen == paneAtTap &&
+                        agentState.terminalWakeNavigationVersion == selectionAtTap &&
+                        agentState.conversationPaneState.selectedConversationId == conversationAtTap
+                    if (!stayed || !openTerminalWakeConversation(id)) {
+                        terminalWakeLinks = ArrayList(terminalWakeLinks.chunked(2)
+                            .filterNot { it.firstOrNull() == request.jobId }.flatten() + listOf(request.jobId, id))
+                    }
+                }
+            }) {
+                Toast.makeText(context, resources.getString(R.string.execution_bg_cmd_wake_queued, request.jobId),
+                    Toast.LENGTH_SHORT).show()
+            }
+            val message = when (outcome) {
+                TerminalJobWakeOutcome.Submitted -> R.string.execution_bg_cmd_wake_submitted
+                TerminalJobWakeOutcome.Duplicate -> R.string.execution_bg_cmd_wake_duplicate
+                TerminalJobWakeOutcome.Unavailable -> R.string.execution_bg_cmd_wake_unavailable
+                TerminalJobWakeOutcome.Retry -> R.string.execution_bg_cmd_wake_retry
+                TerminalJobWakeOutcome.Unknown -> R.string.execution_bg_cmd_wake_unknown
+                TerminalJobWakeOutcome.Cancelled -> null
+            }
+            if (message != null) Toast.makeText(context, resources.getString(message, request.jobId), Toast.LENGTH_LONG).show()
+            onTerminalJobWakeHandled(request)
+        }
     }
 
     LaunchedEffect(requestedScheduledTaskId) {
@@ -291,11 +352,13 @@ fun AgentAppRoot(
         route: AppRoute,
         restoreConversationPaneOnBack: Boolean = conversationPaneOpen,
     ) {
+        navigationVersion++
         conversationPaneOpen = restoreConversationPaneOnBack
         navigator.push(route)
     }
 
     fun popRoute() {
+        navigationVersion++
         if (!navigator.pop()) {
             (context as? Activity)?.finish()
         }
@@ -728,7 +791,7 @@ fun AgentAppRoot(
                                                             it.execute(
                                                                 "am start --user current -n " +
                                                                     "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
-                                                                    "--es title Eta --es pkgName io.github.mangi.eta --es drainType APP",
+                                                                    "--es title Eta --es pkgName ${context.packageName} --es drainType APP",
                                                             )
                                                         }
                                                     }
@@ -822,6 +885,8 @@ fun AgentAppRoot(
                             onBack = ::popRoute
                         )
                     }
+                    // A restored entry can be composed before removeRetiredRoutes() runs.
+                    entry<AppRoute.RetiredPrivacySettings> { }
                     entry<AppRoute.SpeechSettings>(swipeDismiss = activeSwipeDismiss) {
                         SpeechSettingsScreen(
                             onBack = ::popRoute,
@@ -988,9 +1053,22 @@ fun AgentAppRoot(
                     }
             }
         }
+        terminalWakeLinks.takeLast(2).takeIf { it.size == 2 }?.let { (jobId, id) ->
+            TerminalWakeConversationLink(jobId = jobId,
+                onView = {
+                    if (openTerminalWakeConversation(id)) {
+                        terminalWakeLinks = ArrayList(terminalWakeLinks.dropLast(2))
+                    } else {
+                        terminalWakePreview = id
+                    }
+                },
+                onDismiss = { terminalWakeLinks = ArrayList(terminalWakeLinks.dropLast(2)) },
+            )
+        }
     }
 
     val sceneBackdrop = currentGlassOverlayBackdrop()
+    TerminalWakeConversationPreview(agentState, terminalWakePreview) { terminalWakePreview = null }
     var retainedNotice by remember { mutableStateOf<String?>(null) }
     characterStore.notice?.let { retainedNotice = it }
     GlassDialog(

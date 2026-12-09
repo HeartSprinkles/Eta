@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.terminal.TerminalJobWake
 import io.github.mangi.eta.ui.model.AgentChatUiState
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 
@@ -31,6 +32,13 @@ internal object AgentMessageQueueReducer {
             queuedMessages = nextQueue,
         )
     }
+
+    /** A notification is not a send of the current composer, and never steers the active run. */
+    fun enqueueTerminalJobWake(state: AgentChatUiState, wake: TerminalJobWake): AgentChatUiState = state.copy(
+        queuedMessages = state.queuedMessages + QueuedMessageUi(
+            id = "queue-${wake.runId}", content = wake.prompt, terminalJobWake = wake,
+        ),
+    )
 
     /** 将条目置顶到队首并清除插话标记，用于不支持运行时 Steer（如含图片）时等待当前 Run 结束后优先发送。 */
     fun promoteToQueueHead(

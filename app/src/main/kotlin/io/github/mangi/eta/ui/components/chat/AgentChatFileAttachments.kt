@@ -95,6 +95,7 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 
 internal val ChatInputPopupMargin = 8.dp
 internal val ChatInputActionSize = 40.dp
@@ -193,6 +194,8 @@ internal fun AgentAttachmentPickerButton(
     val context = LocalContext.current
     var showPopup by remember { mutableStateOf(false) }
     var showPathDialog by remember { mutableStateOf(false) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    GuardTerminalWakeNavigation { showPopup || showPathDialog || pickerOpen }
     val pathInputState = remember { TextFieldState() }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
@@ -201,6 +204,7 @@ internal fun AgentAttachmentPickerButton(
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
+        pickerOpen = false
         uris.forEach { uri ->
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
@@ -214,11 +218,13 @@ internal fun AgentAttachmentPickerButton(
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
+        pickerOpen = false
         if (uris.isNotEmpty()) onAttachFiles(uris.map { it.toString() })
     }
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
+        pickerOpen = false
         if (uri != null) onAttachFolder(uri.toString())
     }
 
@@ -228,13 +234,20 @@ internal fun AgentAttachmentPickerButton(
         stringResource(R.string.attachment_folder),
         stringResource(R.string.attachment_enter_path),
     )
+    fun launchPicker(launch: () -> Unit) {
+        pickerOpen = true
+        try {
+            launch()
+        } catch (failure: Exception) {
+            pickerOpen = false
+            throw failure
+        }
+    }
     val onSelectOption: (Int) -> Unit = { index ->
         when (index) {
-            0 -> photoPicker.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-            )
-            1 -> filePicker.launch(arrayOf("*/*"))
-            2 -> folderPicker.launch(null)
+            0 -> launchPicker { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            1 -> launchPicker { filePicker.launch(arrayOf("*/*")) }
+            2 -> launchPicker { folderPicker.launch(null) }
             3 -> {
                 pathInputState.clearText()
                 showPathDialog = true

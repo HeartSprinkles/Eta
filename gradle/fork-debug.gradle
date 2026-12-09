@@ -1,0 +1,31 @@
+// Fork-owned installation identity and release configuration. Applied Groovy avoids Android plugin
+// types on a Kotlin script compilation classpath; finalizeDsl runs after upstream defaults.
+def forkDebugSuffix = providers.gradleProperty('eta.applicationIdSuffix').getOrElse('.debug')
+if (!forkDebugSuffix.isEmpty() && !(forkDebugSuffix ==~ /\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*/)) {
+    throw new GradleException('eta.applicationIdSuffix must be empty or a dot-prefixed Android package suffix')
+}
+// Read the same origin used by fork maintenance, not the local Git remotes.
+def forkMaintenanceConfig = rootProject.layout.projectDirectory.file('.github/fork-maintenance.json')
+def forkOrigin = new groovy.json.JsonSlurper().parseText(providers.fileContents(forkMaintenanceConfig).asText.get()).origin
+if (!(forkOrigin instanceof String) || !(forkOrigin ==~ /[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+/)) {
+    throw new GradleException('fork-maintenance.json origin must be a GitHub owner/repository')
+}
+def forkLatestReleaseUrl = '"https://api.github.com/repos/' + forkOrigin + '/releases/latest"'
+def forkReleasesUrl = '"https://github.com/' + forkOrigin + '/releases"'
+// Fork 发行序号：每次 fork 发版 +1，与上游主版本号相互独立。主版本号跟随上游默认值。
+def modRevision = 2
+
+extensions.getByName('androidComponents').finalizeDsl { android ->
+    android.defaultConfig.buildConfigField('String', 'FORK_LATEST_RELEASE_URL', forkLatestReleaseUrl)
+    android.defaultConfig.buildConfigField('String', 'FORK_RELEASES_URL', forkReleasesUrl)
+    // Do not change namespace, implementation classes, or protocol strings.
+    android.defaultConfig.applicationId = 'io.github.mangi.etafork'
+    // 主版本号跟随上游 defaultConfig 的默认 versionName，fork 修改用 +mod.<revision> 构建元数据体现。
+    // 上游约定为纯 x.y.z；防御性只保留 core 部分再追加 fork 序号。
+    def upstreamCore = android.defaultConfig.versionName.tokenize('+-')[0]
+    android.defaultConfig.versionName = upstreamCore + '+mod.' + modRevision
+    // 覆盖安装只看 versionCode：仍需 fork 自己的日期递增编码，保证能覆盖旧 fork 包。只增不减。
+    android.defaultConfig.versionCode = 2026113004
+    // An explicitly empty property is reserved for CI's production-identity Debug fixture.
+    android.buildTypes.getByName('debug').applicationIdSuffix = forkDebugSuffix
+}

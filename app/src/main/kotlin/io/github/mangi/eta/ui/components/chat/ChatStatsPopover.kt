@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -50,7 +51,9 @@ import androidx.compose.ui.window.PopupProperties
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
+import io.github.mangi.eta.ui.model.TokenSpeed
 import io.github.mangi.eta.ui.model.TokenUsageUi
+import io.github.mangi.eta.ui.model.chatSpeedMetrics
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -91,13 +94,7 @@ internal fun TurnStatsPill(
     val toolMs = usage.toolMs ?: 0L
     val ttftSteps = usage.ttftSteps ?: if (usage.ttftMs != null) 1 else 0
     val avgTtftMs = if (ttftSteps > 0 && usage.ttftMs != null) usage.ttftMs / ttftSteps else null
-    val decodeTokens = usage.decodeTokens ?: usage.outputTokens
-    val tps = if (usage.decodeMs != null && usage.decodeMs > 0L && decodeTokens != null && decodeTokens > 0) {
-        decodeTokens.toDouble() / (usage.decodeMs.toDouble() / 1_000.0)
-    } else {
-        null
-    }
-    val speedText = tps?.let { "${formatTokensPerSecond(it)} tok/s" }
+    val speedText = tokenSpeedText(TokenSpeed.of(usage.chatSpeedMetrics()))
     val avgTtftText = avgTtftMs?.let { statDurationText(it) }
     val llmTimeText = if (llmMs > 0L) statDurationText(llmMs) else null
     val pillLabel = when {
@@ -239,17 +236,15 @@ internal fun ContextUsageStatsPopoverPopup(
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0) {
-        "${formatTokensPerSecond(stats.decodeTokens.toDouble() / (stats.decodeMs.toDouble() / 1_000.0))} tok/s"
-    } else {
-        null
-    }
+    val sessionSpeed = tokenSpeedText(TokenSpeed.of(stats.speedMetrics))
 
     val body: @Composable ColumnScope.() -> Unit = {
+        val totalTokens = if (stats.hasTokenUsage) stats.totalTokens else null
+        val locale = LocalConfiguration.current.locales[0]
         StatsSectionHeader(
             icon = ChatActionIcons.Database,
-            title = stringResource(if (stats.hasTokenUsage) R.string.stats_token_usage else R.string.ui_contextual_usage_d12810),
-            value = if (stats.hasTokenUsage) "${formatExactTokenCount(stats.totalTokens)} tok" else null,
+            title = stringResource(if (stats.hasTokenUsage) R.string.chat_stats_usage_title else R.string.ui_contextual_usage_d12810),
+            value = totalTokens?.let { "${formatTokenAmount(it, locale)} tok" },
         )
         StatsSectionDivider()
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -266,6 +261,12 @@ internal fun ContextUsageStatsPopoverPopup(
                         lineHeight = 18.sp,
                     ),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            formatExactTokenTotalDetail(totalTokens, locale)?.let { exactTotal ->
+                StatsDetailRow(
+                    label = stringResource(R.string.chat_stats_exact_total),
+                    value = "$exactTotal tok",
                 )
             }
             if (stats.hasTokenUsage) {
@@ -694,6 +695,13 @@ internal fun formatStatDuration(ms: Long): String {
     val minutes = totalSeconds / 60L
     val remSeconds = totalSeconds % 60L
     return AppStrings.get(R.string.stats_duration_min_sec, "%1\$d分%2\$d秒", minutes, remSeconds)
+}
+
+/** 流式窗口读数直接显示；端到端吞吐用 `≈` 区分。 */
+internal fun tokenSpeedText(speed: TokenSpeed): String? = when (speed) {
+    is TokenSpeed.Streamed -> "${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
+    is TokenSpeed.Approximate -> "≈${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
+    TokenSpeed.Unknown -> null
 }
 
 internal fun formatTokensPerSecond(tps: Double): String {
