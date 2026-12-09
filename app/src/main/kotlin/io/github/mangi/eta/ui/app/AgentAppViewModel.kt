@@ -12,7 +12,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
-import io.github.mangi.eta.ui.state.AgentAppState
+import io.github.mangi.eta.ui.state.AgentConversationHost
 import io.github.mangi.eta.ui.state.AgentConversationStore
 import io.github.mangi.eta.ui.state.AgentMemoryStore
 import io.github.mangi.eta.ui.state.AgentSkillsStore
@@ -23,7 +23,8 @@ import kotlinx.coroutines.runBlocking
 /**
  * Activity 级状态所有者；配置变更只重建 UI，不替换正在运行的 Agent 会话。
  *
- * 初始会话区分两类场景：
+ * 会话状态通过 [AgentConversationHost] 在前台 UI 与后台任务续跑之间共享；
+ * 首次创建时区分两类场景：
  * - 真冷启动（`SavedStateHandle` 无会话快照）：遵循用户的 [StartupConversationMode] 选项；
  * - 后台进程回收重建（系统带回 `SavedStateHandle`）：优先还原回收前的会话或空白新对话，避免中途丢现场。
  */
@@ -31,15 +32,11 @@ internal class AgentAppViewModel(
     application: Application,
     savedStateHandle: SavedStateHandle,
 ) : AndroidViewModel(application) {
-    val state = AgentAppState(
+    val state = AgentConversationHost.state(
         context = application,
-        scope = viewModelScope,
-        initialConversations = AgentConversationStore.load(
-            context = application,
-            initialSelection = resolveStartupConversationSelection(
-                savedSession = savedStateHandle.get<Bundle>(KEY_SESSION_STATE),
-                startupMode = resolveStartupConversationMode(),
-            ),
+        initialSelection = resolveStartupConversationSelection(
+            savedSession = savedStateHandle.get<Bundle>(KEY_SESSION_STATE),
+            startupMode = resolveStartupConversationMode(),
         ),
     )
     val skills = AgentSkillsStore(application, viewModelScope)

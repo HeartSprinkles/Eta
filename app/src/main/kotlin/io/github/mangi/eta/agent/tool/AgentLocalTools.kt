@@ -105,6 +105,7 @@ internal class AgentLocalTools(
     browserSessionProvider: (() -> AgentBrowserSession)? = null,
     terminalExecutionContextOverride: TerminalExecutionContext? = null,
     terminalWakeConversation: () -> String? = { null },
+    canAutoContinueTerminalJob: Boolean = false,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -150,6 +151,7 @@ internal class AgentLocalTools(
         ),
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
         wakeConversationKeyProvider = terminalWakeConversation,
+        canAutoContinueJob = canAutoContinueTerminalJob,
     )
     private val guiTools = GuiInteractionTools(
         context = context,

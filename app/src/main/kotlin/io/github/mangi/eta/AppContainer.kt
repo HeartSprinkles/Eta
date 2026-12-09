@@ -15,6 +15,7 @@ import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.ui.app.PredictiveBackController
+import io.github.mangi.eta.ui.state.AgentConversationHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,9 @@ internal class AppContainer(
      * 按依赖顺序完成主进程同步装配，并启动非阻塞后台预热任务。
      */
     fun initialize() {
-        TerminalRuntime.initialize(appContext)
+        TerminalRuntime.initialize(appContext) { task ->
+            AgentConversationHost.onTerminalJobCompleted(appContext, task)
+        }
         RootAccess.initialize(appContext)
         SettingsDataStore.init(appContext)
 
