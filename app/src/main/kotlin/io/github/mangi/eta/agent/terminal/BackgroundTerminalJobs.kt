@@ -17,6 +17,8 @@ internal class BackgroundTerminalJobs(
     private val releaseLease: () -> Unit = {},
     private val onCompleted: (DetachedTask) -> Unit = {},
     private val completionNotificationsEnabled: () -> Boolean = { true },
+    private val onRunning: (DetachedTask) -> Unit = {},
+    private val onNoLongerRunning: (String) -> Unit = {},
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "eta-background-commands").apply { isDaemon = true }
@@ -26,6 +28,7 @@ internal class BackgroundTerminalJobs(
     private var monitor: ScheduledFuture<*>? = null
     private var leased = false
     private var closed = false
+    private val shownRunning = mutableSetOf<String>()
 
     @Synchronized
     fun start(
@@ -49,6 +52,7 @@ internal class BackgroundTerminalJobs(
                 failure(result.code, result.message)
             }
             is DaemonStartResult.Started -> {
+                showRunningOnce(result.task)
                 monitor()
                 taskJson(result.task).put("action", "start").toString()
             }
@@ -120,6 +124,17 @@ internal class BackgroundTerminalJobs(
             val expired = tasks.filter { it.running && it.task.timeoutMs > 0 && now - it.task.startedAt >= it.task.timeoutMs }
             expired.forEach { supervisor.stopCommand(it.task.id, "timed_out") }
             if (expired.isNotEmpty()) tasks = supervisor.list().filter { it.task.commandTask }
+            val running = tasks.filter { it.running && it.task.completedAt == null }
+            val runningIds = running.mapTo(mutableSetOf()) { it.task.id }
+            for (id in shownRunning - runningIds) {
+                try {
+                    onNoLongerRunning(id)
+                    shownRunning.remove(id)
+                } catch (failure: Exception) {
+                    logger.warn("Background command notification cleanup failed: type=${failure.javaClass.simpleName}")
+                }
+            }
+            running.forEach { showRunningOnce(it.task) }
             tasks.filter { it.task.completedAt != null && !it.task.completionNotified }.forEach { status ->
                 try {
                     onCompleted(status.task)
@@ -136,6 +151,17 @@ internal class BackgroundTerminalJobs(
             }
         } catch (failure: Exception) {
             logger.warn("Background command refresh failed: type=${failure.javaClass.simpleName}")
+        }
+    }
+
+    private fun showRunningOnce(task: DetachedTask) {
+        if (task.id in shownRunning) return
+        try {
+            if (!completionNotificationsEnabled()) return
+            onRunning(task)
+            shownRunning.add(task.id)
+        } catch (failure: Exception) {
+            logger.warn("Background command running notification failed: type=${failure.javaClass.simpleName}")
         }
     }
 
@@ -173,7 +199,7 @@ internal class BackgroundTerminalJobs(
     }
 
     private fun taskJson(task: DetachedTask): JSONObject = base("status")
-        .put("job_id", task.id).put("description", task.description)
+        .put("job_id", task.id).put("name", task.description).put("description", task.description)
         .put("environment", task.environment.wireName).put("identity", task.identity).put("cwd", task.cwd)
         .put("status", task.commandStatus).put("running", task.completedAt == null)
         .put("started_at", task.startedAt).put("completed_at", task.completedAt ?: JSONObject.NULL)

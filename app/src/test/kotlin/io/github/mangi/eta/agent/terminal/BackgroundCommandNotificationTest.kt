@@ -18,23 +18,43 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class BackgroundCommandNotificationTest {
-    @Test fun summaryIsNormalizedAndTruncatedWithoutSplittingEmoji() {
+    @Test fun runningNameIsNormalizedAndTruncatedWithoutSplittingEmoji() {
         val context = RuntimeEnvironment.getApplication()
         val task = completedWakeJob("job_abcd1234").copy(description = "  检查\n\t" + "📄".repeat(250))
-        BackgroundCommandNotification.show(context, task)
+        BackgroundCommandNotification.showRunning(context, task.copy(completedAt = null))
         val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
         val expected = "检查 " + "📄".repeat(236) + "…"
-        assertEquals(expected, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals(expected, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        assertEquals(expected, notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(context.getString(R.string.execution_bg_cmd_running),
+            notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        assertEquals(0, notification.actions.orEmpty().size)
     }
 
-    @Test fun whitespaceOnlySummaryFallsBackToTerminalHint() {
+    @Test fun blankRunningNameFallsBackToRunningStatus() {
         val context = RuntimeEnvironment.getApplication()
         val task = completedWakeJob("job_abcd1234").copy(description = " \n\t ")
-        BackgroundCommandNotification.show(context, task)
+        BackgroundCommandNotification.showRunning(context, task.copy(completedAt = null))
         val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
-        assertEquals(context.getString(R.string.execution_bg_cmd_open_hint),
-            notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(context.getString(R.string.execution_bg_cmd_running),
+            notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    }
+
+    @Test fun finishingOneJobClearsOnlyItsRunningNotification() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val first = completedWakeJob("job_abcd1234").copy(description = "生成报告")
+        val second = completedWakeJob("job_abcd1235").copy(description = "等待验证")
+        BackgroundCommandNotification.showRunning(context, first.copy(completedAt = null))
+        BackgroundCommandNotification.showRunning(context, second.copy(completedAt = null))
+        assertEquals(2, manager.activeNotifications.size)
+        BackgroundCommandNotification.show(context, first)
+        val active = manager.activeNotifications.associateBy { it.tag }
+        assertEquals(2, manager.activeNotifications.size)
+        assertEquals(context.getString(R.string.execution_bg_cmd_completed),
+            active.getValue(first.id).notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("等待验证",
+            active.getValue(second.id).notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     }
 
     @Test fun notificationShowsOutcomeAndOpensTerminalWithoutCommandOrLogContents() {
@@ -48,8 +68,8 @@ class BackgroundCommandNotificationTest {
             context.getString(R.string.execution_bg_cmd_completed),
             notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
         )
-        assertEquals("生成报告", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-        assertEquals("生成报告", notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        assertEquals(context.getString(R.string.execution_bg_cmd_open_hint),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertFalse(notification.extras.toString().contains("secret-command"))
         assertFalse(notification.extras.toString().contains("/private"))
         assertNull(notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))

@@ -13,10 +13,50 @@ import io.github.mangi.eta.ui.MainActivity
 internal object BackgroundCommandNotification {
     private const val CHANNEL = "eta_background_commands"
     private const val NOTIFICATION_ID = 1124
+    private const val RUNNING_CHANNEL = "eta_background_commands_running"
+    private const val RUNNING_ID = 1125
     private const val MAX_SUMMARY_CODE_POINTS = 240
     private val summaryWhitespace = Regex("[\\p{Z}\\p{Cc}]+")
 
+    fun showRunning(context: Context, task: DetachedTask) {
+        if (!task.commandTask || task.completedAt != null) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        val status = context.getString(R.string.execution_bg_cmd_running)
+        manager.createNotificationChannel(
+            NotificationChannel(RUNNING_CHANNEL, status, NotificationManager.IMPORTANCE_LOW),
+        )
+        val publicNotification = Notification.Builder(context, RUNNING_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(status)
+            .build()
+        val name = taskSummary(task.description)
+        val notification = Notification.Builder(context, RUNNING_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(name.ifBlank { status })
+            .setContentText(status.takeIf { name.isNotBlank() })
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(0, 0, true)
+            .setContentIntent(openTerminal(context))
+            .build()
+        manager.notify(task.id, RUNNING_ID, notification)
+    }
+
+    fun dismissRunning(context: Context, id: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(id, RUNNING_ID)
+    }
+
+    private fun openTerminal(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 0,
+        Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_TERMINAL),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     fun show(context: Context, task: DetachedTask) {
+        dismissRunning(context, task.id)
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(
@@ -25,9 +65,6 @@ internal object BackgroundCommandNotification {
                 NotificationManager.IMPORTANCE_DEFAULT,
             ),
         )
-        val open = PendingIntent.getActivity(context, 0,
-            Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_TERMINAL),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val title = when (task.commandStatus) {
             "completed" -> context.getString(R.string.execution_bg_cmd_completed)
             "timed_out" -> context.getString(R.string.execution_bg_cmd_timed_out)
@@ -35,8 +72,6 @@ internal object BackgroundCommandNotification {
             "interrupted" -> context.getString(R.string.execution_bg_cmd_interrupted)
             else -> context.getString(R.string.execution_bg_cmd_failed)
         }
-        val summary = taskSummary(task.description)
-            .ifBlank { context.getString(R.string.execution_bg_cmd_open_hint) }
         val publicNotification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -45,12 +80,11 @@ internal object BackgroundCommandNotification {
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(0xFF4285F4.toInt())
             .setContentTitle(title)
-            .setContentText(summary)
-            .setStyle(Notification.BigTextStyle().bigText(summary))
+            .setContentText(context.getString(R.string.execution_bg_cmd_open_hint))
             .setSubText(task.exitCode?.let { context.getString(R.string.execution_bg_cmd_exit_code, it) })
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification)
-            .setContentIntent(open)
+            .setContentIntent(openTerminal(context))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
         continueIntent(context, task)?.let { intent ->

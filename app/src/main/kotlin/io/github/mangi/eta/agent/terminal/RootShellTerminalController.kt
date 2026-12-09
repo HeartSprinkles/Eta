@@ -101,7 +101,8 @@ internal class RootShellTerminalController(
                     return errorJson("AUTO_CONTINUE_UNAVAILABLE", "当前运行不能自动续聊；可改用仅通知模式")
                 }
                 jobs.start(launcher, command, cwd, identity, environment,
-                    args.optString("description", ""), args.optLong("timeout_ms", 600_000),
+                    args.optString("name").ifBlank { args.optString("description") },
+                    args.optLong("timeout_ms", 600_000),
                     wakeConversationKey = wakeConversation, autoContinue = autoContinue)
             }
             "list" -> jobs.list(args.optBoolean("active_only", true))
