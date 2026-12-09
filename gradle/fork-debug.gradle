@@ -13,7 +13,7 @@ if (!(forkOrigin instanceof String) || !(forkOrigin ==~ /[A-Za-z0-9-]+\/[A-Za-z0
 def forkLatestReleaseUrl = '"https://api.github.com/repos/' + forkOrigin + '/releases/latest"'
 def forkReleasesUrl = '"https://github.com/' + forkOrigin + '/releases"'
 // Fork 发行序号：每次 fork 发版 +1，与上游主版本号相互独立。主版本号跟随上游默认值。
-def modRevision = 3
+def modRevision = 4
 
 extensions.getByName('androidComponents').finalizeDsl { android ->
     android.defaultConfig.buildConfigField('String', 'FORK_LATEST_RELEASE_URL', forkLatestReleaseUrl)
@@ -25,7 +25,7 @@ extensions.getByName('androidComponents').finalizeDsl { android ->
     def upstreamCore = android.defaultConfig.versionName.tokenize('+-')[0]
     android.defaultConfig.versionName = upstreamCore + '+mod.' + modRevision
     // 覆盖安装只看 versionCode：仍需 fork 自己的日期递增编码，保证能覆盖旧 fork 包。只增不减。
-    android.defaultConfig.versionCode = 2026120901
+    android.defaultConfig.versionCode = 2026121001
     // An explicitly empty property is reserved for CI's production-identity Debug fixture.
     android.buildTypes.getByName('debug').applicationIdSuffix = forkDebugSuffix
 }
