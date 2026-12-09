@@ -25,7 +25,7 @@ internal object AgentTerminalToolCatalog {
         tools.put(
             AgentToolSchema.function(
                 name = "terminal_job",
-                description = "启动可在本次回复结束后继续运行的后台命令。start 立即返回 job_id，完成或失败时发送系统通知；返回的 completion_notifications_enabled 表示当前通知是否可用。" +
+                description = "启动可在本次回复结束后继续运行的后台命令。start 立即返回 job_id，运行中显示任务名，结束时发送结果通知；返回的 completion_notifications_enabled 表示当前通知是否可用。" +
                     "list 查看任务，read 查看当前状态和日志，wait 在需要结果时等待，stop 终止任务。" +
                     "日志保存为文件，read 返回 output_path；预览截断时可用 read_file 分页读取完整日志。" +
                     "后台命令使用独立 Shell；不继承 terminal 会话。启动后可继续其他工作或回复用户，不必轮询等待。",
@@ -33,8 +33,8 @@ internal object AgentTerminalToolCatalog {
                     executionProperties()
                         .put("action", action("start", "list", "read", "wait", "stop"))
                         .put("command", text("start 要执行的完整命令。"))
-                        .put("description", text("任务摘要，建议填写一句面向用户的话，说明任务目标（如“验证热重载并检查 CI 结果”）；用于列表和完成通知。不要填写命令、日志、凭据或个人数据。"))
-                        .put("auto_continue", bool("仅 start；默认 false，仅发完成通知。只有当前用户任务仍需根据结果继续处理时才设 true：退出（含失败）或超时后在后台续跑原会话一次，不打开界面；停止或中断不续跑。自动续跑本身不能再安排自动续跑。"))
+                        .put("name", text("start 时请为任务起一个简短的用户可见名称（例如“验证热重载 CI”），用于运行中的通知和任务列表；不要填写命令、日志或敏感信息。"))
+                        .put("auto_continue", bool("仅 start；默认 false，结束时只通知、不续聊。只有当前用户任务仍需根据结果继续处理时才设 true：退出（含失败）或超时后在后台续跑原会话一次，不打开界面；停止或中断不续跑。自动续跑本身不能再安排自动续跑。"))
                         .put("timeout_ms", integer("start 的命令运行上限，默认 600000 毫秒；0 表示不设超时。"))
                         .put("job_id", text("start 或 list 返回的任务 ID；read、wait、stop 使用。"))
                         .put("active_only", bool("list 是否只返回运行中的任务，默认 true。"))
