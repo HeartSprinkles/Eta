@@ -56,7 +56,6 @@ import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.TerminalJobWakeRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
-import io.github.mangi.eta.ui.screens.settings.PrivacyMaskingScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
@@ -160,6 +159,8 @@ fun AgentAppRoot(
     val resources = LocalResources.current
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
+    val navigator = remember(backStack) { AgentNavigator(backStack) }
+    LaunchedEffect(navigator) { navigator.removeRetiredRoutes() }
     LaunchedEffect(openSpeechSettings) {
         if (openSpeechSettings) {
             if (backStack.lastOrNull() != AppRoute.SpeechSettings) backStack.add(AppRoute.SpeechSettings)
@@ -172,7 +173,6 @@ fun AgentAppRoot(
             onTerminalOpened()
         }
     }
-    val navigator = remember(backStack) { AgentNavigator(backStack) }
     var navigationResetKey by rememberSaveable { mutableIntStateOf(0) }
     val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
@@ -789,12 +789,8 @@ fun AgentAppRoot(
                             onBack = ::popRoute
                         )
                     }
-                    entry<AppRoute.PrivacyMasking>(swipeDismiss = activeSwipeDismiss) {
-                        PrivacyMaskingScreen(
-                            context = context,
-                            onBack = ::popRoute
-                        )
-                    }
+                    // A restored entry can be composed before removeRetiredRoutes() runs.
+                    entry<AppRoute.RetiredPrivacySettings> { }
                     entry<AppRoute.SpeechSettings>(swipeDismiss = activeSwipeDismiss) {
                         SpeechSettingsScreen(
                             onBack = ::popRoute,

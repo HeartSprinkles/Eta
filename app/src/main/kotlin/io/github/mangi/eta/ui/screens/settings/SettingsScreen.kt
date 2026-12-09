@@ -543,30 +543,6 @@ private fun SettingsPageContent(
                     icon = Icons.Rounded.Compress,
                     history = enhancementHistory,
                 )
-                SwitchPref(
-                    context = context,
-                    prefs = agentPrefs,
-                    title = stringResource(R.string.privacy_masking_enabled),
-                    summary = stringResource(R.string.privacy_masking_scope),
-                    key = Prefs.Keys.AGENT_PRIVACY_MASKING_ENABLED,
-                    icon = Icons.Rounded.Security,
-                    history = enhancementHistory,
-                )
-                SwitchPref(
-                    context = context,
-                    prefs = agentPrefs,
-                    title = stringResource(R.string.privacy_personal_enabled),
-                    summary = stringResource(R.string.privacy_personal_scope),
-                    key = Prefs.Keys.AGENT_PRIVACY_PERSONAL_DATA_ENABLED,
-                    icon = Icons.Rounded.Security,
-                    history = enhancementHistory,
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.privacy_rules_title),
-                    summary = stringResource(R.string.privacy_rules_summary),
-                    startAction = { SettingsIcon(Icons.Rounded.Security) },
-                    onClick = { onNavigate(AppRoute.PrivacyMasking) },
-                )
                 ArrowPreference(
                     title = stringResource(R.string.conversation_title_settings_title),
                     startAction = { SettingsIcon(Icons.Rounded.AutoAwesome) },

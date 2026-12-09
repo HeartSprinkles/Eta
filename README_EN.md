@@ -103,6 +103,8 @@ See [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) for full details.
 
 > **Privacy note**: Task context, images, and tool outputs are sent to your configured model provider. Raw results from sensitive and MCP tools are excluded from local chat history, and conversations support Markdown export and full backup/restore.
 
+In the current fork source, text sent to models is no longer automatically masked. Do not put credentials or sensitive information you do not want to share with your provider into model inputs.
+
 ## Documentation
 
 *(Implementation docs below are in Chinese unless noted otherwise.)*

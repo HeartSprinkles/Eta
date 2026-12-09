@@ -1,7 +1,5 @@
 package io.github.mangi.eta.agent.model.provider
 
-import io.github.mangi.eta.agent.privacy.privacyAwareProvider
-
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -110,7 +108,7 @@ internal object AgentModelClient {
         toolExecutor: ToolExecutor,
         images: List<ModelImage> = emptyList(),
         history: List<ConversationMessage> = emptyList(),
-        provider: AgentProviderClient = privacyAwareProvider(ProviderClientFactory.getClient(config)),
+        provider: AgentProviderClient = ProviderClientFactory.getClient(config),
         runController: AgentRunController = AgentRunController(),
         skillContext: SkillContext = SkillContext.EMPTY,
         memoryContext: AgentMemoryContext = AgentMemoryContext.DISABLED,

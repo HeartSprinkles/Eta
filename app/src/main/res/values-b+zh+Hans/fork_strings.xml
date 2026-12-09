@@ -16,22 +16,4 @@
     <string name="execution_bg_cmd_wake_view">查看原会话</string>
     <string name="execution_bg_cmd_wake_preview">近期消息 · 只读</string>
     <string name="execution_bg_cmd_wake_preview_empty">没有可预览的文本消息。</string>
-    <string name="privacy_masking_enabled">脱敏发往 AI 模型的文本</string>
-    <string name="privacy_masking_scope">在本机处理文本模型请求中的检测到的凭据。图片和音频原样放行，不扫描。</string>
-    <string name="privacy_personal_enabled">脱敏常见个人信息</string>
-    <string name="privacy_personal_scope">可选检测邮箱和中国大陆手机号。</string>
-    <string name="privacy_rules_title">文本隐私规则</string>
-    <string name="privacy_rules_summary">自定义词、正则、例外项和本地预览</string>
-    <string name="privacy_terms_label">需要脱敏的词（每行一个）</string>
-    <string name="privacy_regex_label">自定义正则表达式（每行一个）</string>
-    <string name="privacy_allow_label">保持原样的词（每行一个）</string>
-    <string name="privacy_preview_input">本地预览输入（不会保存）</string>
-    <string name="privacy_preview_action">预览脱敏结果</string>
-    <string name="privacy_preview_hint">预览仅在本机处理，不会保存。</string>
-    <string name="privacy_preview_failed">预览失败；没有发送请求。</string>
-    <string name="privacy_wire_preview_action_debug">生成 wire 预览（Debug）</string>
-    <string name="privacy_screen_title">脱敏规则</string>
-    <string name="privacy_records_title">脱敏记录</string>
-    <string name="privacy_records_empty">暂无脱敏记录</string>
-    <string name="privacy_records_clear">清空记录</string>
 </resources>

@@ -27,9 +27,8 @@ import androidx.room.migration.Migration
         UserPersonaEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
-        PrivacyMaskingRecordEntity::class,
     ],
-    version = 32,
+    version = 33,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -40,7 +39,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun mcpServerDao(): McpServerDao
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
-    abstract fun privacyMaskingRecordDao(): PrivacyMaskingRecordDao
 
     companion object {
         @Volatile
@@ -79,7 +77,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_28_29,
                         MIGRATION_29_30,
                         MIGRATION_30_31,
-                        MIGRATION_31_32,
+                        MIGRATION_31_33,
+                        MIGRATION_32_33,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
@@ -231,20 +230,10 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
-        internal val MIGRATION_31_32 = Migration(31, 32) { database ->
-            database.execSQL(
-                "CREATE TABLE IF NOT EXISTS privacy_masking_records (" +
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-                    "created_at INTEGER NOT NULL, " +
-                    "purpose TEXT NOT NULL, " +
-                    "categories_json TEXT NOT NULL, " +
-                    "outcome TEXT NOT NULL, " +
-                    "session_hash TEXT NOT NULL)"
-            )
-            database.execSQL(
-                "CREATE INDEX IF NOT EXISTS index_privacy_masking_records_created_at " +
-                    "ON privacy_masking_records(created_at)"
-            )
+        // Installations on v31 never had the fork-only records table.
+        internal val MIGRATION_31_33 = Migration(31, 33) {}
+        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
+            database.execSQL("DROP TABLE IF EXISTS privacy_masking_records")
         }
 
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {

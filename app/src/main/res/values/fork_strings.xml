@@ -16,22 +16,4 @@
     <string name="execution_bg_cmd_wake_view">View original conversation</string>
     <string name="execution_bg_cmd_wake_preview">Recent messages · read only</string>
     <string name="execution_bg_cmd_wake_preview_empty">No text messages to preview.</string>
-    <string name="privacy_masking_enabled">Mask text sent to AI models</string>
-    <string name="privacy_masking_scope">Locally masks detected credentials in textual model requests. Images and audio are passed through and are not scanned.</string>
-    <string name="privacy_personal_enabled">Mask common personal information</string>
-    <string name="privacy_personal_scope">Optional detection for email addresses and mainland China phone numbers.</string>
-    <string name="privacy_rules_title">Text privacy rules</string>
-    <string name="privacy_rules_summary">Custom terms, patterns, exceptions and a local preview</string>
-    <string name="privacy_terms_label">Terms to mask (one per line)</string>
-    <string name="privacy_regex_label">Custom regular expressions (one per line)</string>
-    <string name="privacy_allow_label">Terms to leave unchanged (one per line)</string>
-    <string name="privacy_preview_input">Local preview input (not saved)</string>
-    <string name="privacy_preview_action">Preview masked text</string>
-    <string name="privacy_preview_hint">Preview is processed locally and not saved.</string>
-    <string name="privacy_preview_failed">Preview failed; no request was sent.</string>
-    <string name="privacy_wire_preview_action_debug">Privacy wire preview (Debug)</string>
-    <string name="privacy_screen_title">Privacy masking rules</string>
-    <string name="privacy_records_title">Privacy masking records</string>
-    <string name="privacy_records_empty">No masking records yet</string>
-    <string name="privacy_records_clear">Clear records</string>
 </resources>
