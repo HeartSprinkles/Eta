@@ -28,7 +28,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import io.github.mangi.eta.agent.runtime.AgentRuntimeSession
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.agent.runtime.archive.recoveryProjection
 import io.github.mangi.eta.agent.runtime.archive.replayProjection
 
@@ -95,22 +94,6 @@ class AgentRuntimeWireTest {
             assertEquals(request, AgentRuntimeWire.runRequestFromBundle(bundle))
             bundle.remove("auto_compaction_enabled")
             assertTrue(AgentRuntimeWire.runRequestFromBundle(bundle).config.autoCompactionEnabled)
-        }
-    }
-
-    @Test
-    fun pairedSpeedMetricsRoundTripThroughBundleAndArchivedJson() {
-        val legacy = AgentTokenUsage(outputTokens = 100, stepCount = 1, llmMs = 1_500L, decodeMs = 500L, decodeTokens = 100)
-        for (window in listOf(500L, null)) {
-            val event = AgentEvent.UsageReceived(1, legacy.copy(speedMetrics = TokenSpeedMetrics.forRequest(100, 1_500L, window)))
-            val bundle = AgentRuntimeWire.eventToBundle(event)
-            assertEquals(event, AgentRuntimeWire.eventFromBundle(bundle))
-            assertEquals(event, AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(event)))
-
-            bundle.remove("usage_speed_v1")
-            assertEquals(AgentEvent.UsageReceived(1, legacy), AgentRuntimeWire.eventFromBundle(bundle))
-            bundle.putString("usage_speed_v1", """{"outputTokens":100,"requestMs":1500,"contentWindowMs":500}""")
-            assertEquals(AgentEvent.UsageReceived(1, legacy), AgentRuntimeWire.eventFromBundle(bundle))
         }
     }
 

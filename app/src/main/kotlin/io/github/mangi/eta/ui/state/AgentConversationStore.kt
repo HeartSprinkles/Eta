@@ -8,7 +8,6 @@ import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
-import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMetadata
@@ -45,7 +44,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
-import org.json.JSONObject
 
 internal object AgentConversationStore {
     private val json = Json {
@@ -502,7 +500,7 @@ internal object AgentConversationStore {
                         ttftSteps = usage?.ttftSteps,
                         decodeMs = usage?.decodeMs,
                         decodeTokens = usage?.decodeTokens,
-                        sourcesJson = encodeAssistantExtras(sources, usage?.speedMetrics),
+                        sourcesJson = sources.toSourcesJsonString(),
                     )
                 }
             }
@@ -574,32 +572,28 @@ internal object AgentConversationStore {
                 isEdited = isEdited,
             )
 
-            TYPE_ASSISTANT -> {
-                val extras = decodeAssistantExtras(sourcesJson)
-                AgentMessageUi(
-                    id = id,
-                    content = content,
-                    isStreaming = false,
-                    renderMarkdown = renderMarkdown ?: true,
-                    usage = TokenUsageUi(
-                        contextTokens = contextTokens,
-                        inputTokens = inputTokens,
-                        outputTokens = outputTokens,
-                        reasoningTokens = reasoningTokens,
-                        cachedTokens = cachedTokens,
-                        cacheWriteTokens = cacheWriteTokens,
-                        stepCount = stepCount,
-                        llmMs = llmMs,
-                        toolMs = toolMs,
-                        ttftMs = ttftMs,
-                        ttftSteps = ttftSteps,
-                        decodeMs = decodeMs,
-                        decodeTokens = decodeTokens,
-                        speedMetrics = extras.speedMetrics,
-                    ).takeUnless { it.isEmpty },
-                    sources = extras.sources,
-                )
-            }
+            TYPE_ASSISTANT -> AgentMessageUi(
+                id = id,
+                content = content,
+                isStreaming = false,
+                renderMarkdown = renderMarkdown ?: true,
+                usage = TokenUsageUi(
+                    contextTokens = contextTokens,
+                    inputTokens = inputTokens,
+                    outputTokens = outputTokens,
+                    reasoningTokens = reasoningTokens,
+                    cachedTokens = cachedTokens,
+                    cacheWriteTokens = cacheWriteTokens,
+                    stepCount = stepCount,
+                    llmMs = llmMs,
+                    toolMs = toolMs,
+                    ttftMs = ttftMs,
+                    ttftSteps = ttftSteps,
+                    decodeMs = decodeMs,
+                    decodeTokens = decodeTokens,
+                ).takeUnless { it.isEmpty },
+                sources = sourcesJson.toSourceList(),
+            )
 
             TYPE_SYSTEM_NOTICE -> SystemNoticeCode.fromWireValue(content)?.let { code ->
                 val noticeUsage = TokenUsageUi(
@@ -681,40 +675,38 @@ internal object AgentConversationStore {
             }
         }.getOrDefault(emptyList())
 
-    private data class AssistantExtras(
-        val sources: List<MessageSourceUi> = emptyList(),
-        val speedMetrics: TokenSpeedMetrics? = null,
-    )
+    private fun List<MessageSourceUi>.toSourcesJsonString(): String =
+        if (isEmpty()) {
+            "[]"
+        } else {
+            JSONArray().also { array ->
+                forEach { source ->
+                    array.put(
+                        org.json.JSONObject()
+                            .put("url", source.url)
+                            .put("title", source.title),
+                    )
+                }
+            }.toString()
+        }
 
-    // Preserve the sources_json array used by Room and backups. Older readers ignore entries
-    // without an HTTP(S) URL, so this optional record needs no schema change or row rewrite.
-    private fun encodeAssistantExtras(sources: List<MessageSourceUi>, speedMetrics: TokenSpeedMetrics?): String {
-        if (sources.isEmpty() && speedMetrics == null) return "[]"
-        return JSONArray().also { array ->
-            sources.forEach { source -> array.put(JSONObject().put("url", source.url).put("title", source.title)) }
-            speedMetrics?.let { array.put(JSONObject().put(TOKEN_SPEED_KEY, JSONObject(it.encode()))) }
-        }.toString()
-    }
-
-    private fun decodeAssistantExtras(raw: String): AssistantExtras {
-        if (raw.isBlank() || raw == "[]") return AssistantExtras()
-        return runCatching {
-            val array = JSONArray(raw)
-            var speedMetrics: TokenSpeedMetrics? = null
-            val sources = buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val url = item.optString("url").trim()
-                    if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
-                        add(MessageSourceUi(url = url, title = item.optString("title").trim()))
-                    } else if (item.has(TOKEN_SPEED_KEY)) {
-                        speedMetrics = TokenSpeedMetrics.decode(item.optJSONObject(TOKEN_SPEED_KEY)?.toString())
+    private fun String.toSourceList(): List<MessageSourceUi> =
+        if (isBlank() || this == "[]") {
+            emptyList()
+        } else {
+            runCatching {
+                val array = JSONArray(this)
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val url = item.optString("url").trim()
+                        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+                            add(MessageSourceUi(url = url, title = item.optString("title").trim()))
+                        }
                     }
                 }
-            }
-            AssistantExtras(sources, speedMetrics)
-        }.getOrDefault(AssistantExtras())
-    }
+            }.getOrDefault(emptyList())
+        }
 
     private fun List<ConversationMessageEntity>.toLegacyHistory(): List<AgentModelClient.ConversationMessage> =
         mapNotNull { message ->
@@ -735,7 +727,6 @@ internal object AgentConversationStore {
             }
         }
 
-    private const val TOKEN_SPEED_KEY = "_eta_token_speed_v1"
     private const val TYPE_USER = "user"
     private const val TYPE_ASSISTANT = "assistant"
     private const val TYPE_SYSTEM_NOTICE = "system_notice"

@@ -2,7 +2,6 @@ package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
@@ -11,7 +10,6 @@ import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
-import io.github.mangi.eta.ui.model.deriveSessionStatsSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -63,27 +61,6 @@ class AgentRunMessageProjectorTest {
         val message = withUsage.filterIsInstance<AgentMessageUi>().single()
         assertEquals(100, message.usage?.contextTokens)
         assertFalse(message.isStreaming)
-    }
-
-    @Test
-    fun cumulativeSpeedAcrossRetryIsAttachedOnlyOnce() {
-        val projector = AgentRunMessageProjector { 1_000L }
-        val runId = "run"
-        val first = requireNotNull(TokenSpeedMetrics.forRequest(100, 1_500L, 400L))
-        val last = requireNotNull(TokenSpeedMetrics.forRequest(20, 500L, 200L))
-        var messages = projector.appendTextDelta(runId, 1, 0, "工具前的回复", emptyList())
-        messages = projector.applyEvent(runId, AgentEvent.UsageReceived(1, AgentTokenUsage(
-            outputTokens = 100, stepCount = 1, speedMetrics = first,
-        )), messages)
-        messages = projector.appendTextDelta(runId, 2, 0, "失败的尝试", messages)
-        messages = projector.applyEvent(runId, AgentEvent.ModelRetryScheduled(2, 1, 3, 2_000, "MODEL_TIMEOUT"), messages)
-        messages = projector.appendTextDelta(runId, 3, 0, "工具后的回复", messages)
-        messages = projector.applyEvent(runId, AgentEvent.UsageReceived(3, AgentTokenUsage(
-            outputTokens = 120, stepCount = 2, speedMetrics = first + last,
-        )), messages)
-
-        assertEquals(listOf(null, null, first + last), messages.filterIsInstance<AgentMessageUi>().map { it.usage?.speedMetrics })
-        assertEquals(first + last, deriveSessionStatsSummary(messages).speedMetrics)
     }
 
     @Test

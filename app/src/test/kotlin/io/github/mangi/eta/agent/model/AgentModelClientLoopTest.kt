@@ -20,8 +20,6 @@ import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiRequestMessages
 import io.github.mangi.eta.agent.model.provider.openai.ResponsesRequestBuilder
 import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
@@ -1018,77 +1016,6 @@ class AgentModelClientLoopTest {
         assertEquals(listOf(1, 2, 3), events.filterIsInstance<AgentEvent.RoundStarted>().map { it.round })
         assertEquals(2, events.filterIsInstance<AgentEvent.ModelRetryScheduled>().single().round)
         assertEquals(1, events.filterIsInstance<AgentEvent.ToolStarted>().size)
-    }
-
-    @Test
-    fun speedPairsOnlySuccessfulRequestsAcrossToolAndRetryWaits() {
-        var clockMs = 0L
-        var requestCount = 0
-        val usages = mutableListOf<AgentEvent.UsageReceived>()
-        val provider = object : AgentProviderClient by ScriptedProvider(emptyList()) {
-            override fun complete(
-                request: ProviderRequest,
-                runController: AgentRunController,
-                onEvent: (ProviderEvent) -> Unit,
-            ): ProviderResponse {
-                fun delta(waitMs: Long, kind: AssistantBlockKind, text: String) {
-                    clockMs += waitMs
-                    onEvent(ProviderEvent.BlockDelta(kind, 0, text, clockMs * 1_000_000L))
-                }
-                onEvent(ProviderEvent.RequestStarted)
-                return when (++requestCount) {
-                    1 -> {
-                        delta(400L, AssistantBlockKind.TOOL_CALL, "{")
-                        delta(500L, AssistantBlockKind.TOOL_CALL, "}")
-                        clockMs += 700L
-                        onEvent(ProviderEvent.Usage(AgentTokenUsage(outputTokens = 100)))
-                        ProviderResponse(assistant(
-                            finishReason = "tool_calls",
-                            toolCalls = listOf(toolCall("observe-1", "get_current_context", "{}")),
-                        ))
-                    }
-                    2 -> {
-                        delta(7_000L, AssistantBlockKind.TEXT, "失败的尝试")
-                        onEvent(ProviderEvent.Usage(AgentTokenUsage(outputTokens = 999)))
-                        throw java.net.SocketTimeoutException("timeout")
-                    }
-                    else -> {
-                        delta(300L, AssistantBlockKind.TEXT, "最终")
-                        delta(200L, AssistantBlockKind.TEXT, "回复")
-                        clockMs += 400L
-                        onEvent(ProviderEvent.Usage(AgentTokenUsage(outputTokens = 20)))
-                        ProviderResponse(assistant(content = "最终回复", finishReason = "stop"))
-                    }
-                }
-            }
-        }
-        AgentLoop(
-            config = modelConfig(),
-            messages = mutableListOf<AgentMessage>(AgentMessage.userText("开始")),
-            tools = AgentToolDefinition.fromJsonArray(
-                AgentToolCatalog.build(terminalTools = false, browserTools = false),
-            ),
-            provider = provider,
-            toolExecutor = AgentModelClient.ToolExecutor {
-                clockMs += 10_000L
-                AgentModelClient.ToolResult(content = "工具结果")
-            },
-            runController = AgentRunController(),
-            traceFormatter = AgentTraceFormatter(),
-            onEvent = { if (it is AgentEvent.UsageReceived) usages += it },
-            modelRetry = AgentModelRetry { _, delay -> clockMs += delay },
-            nowNanos = { clockMs * 1_000_000L },
-        ).run()
-
-        assertEquals(3, requestCount)
-        assertEquals(listOf(1, 3), usages.map { it.round })
-        val final = usages.last().usage
-        assertEquals(2, final.stepCount)
-        assertEquals(2_500L, final.llmMs)
-        assertEquals(10_000L, final.toolMs)
-        assertEquals(700L, final.ttftMs)
-        assertEquals(120, final.outputTokens)
-        assertEquals(TokenSpeedMetrics(120L, 2_500L, 118L, 700L), final.speedMetrics)
     }
 
     private class ScriptedProvider(

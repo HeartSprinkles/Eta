@@ -57,7 +57,7 @@ internal class GeminiInteractionsStream(
         )
     }
 
-    private fun accept(eventName: String, data: String, receivedAtNanos: Long?): Boolean {
+    private fun accept(eventName: String, data: String): Boolean {
         if (data.trim() == "[DONE]") {
             throw AgentModelFailure.incompleteStream(
                 AppStrings.get(R.string.provider_err_gemini_missing_completed, "Gemini 响应缺少完成事件。"),
@@ -70,8 +70,8 @@ internal class GeminiInteractionsStream(
         if (eventName.isNotBlank() && eventName != type) malformed()
         event.optJSONObject("metadata")?.optJSONObject("total_usage")?.let(::mergeUsage)
         when (type) {
-            "step.start" -> start(index(event), event.optJSONObject("step") ?: malformed(), receivedAtNanos)
-            "step.delta" -> delta(index(event), event.optJSONObject("delta") ?: malformed(), receivedAtNanos)
+            "step.start" -> start(index(event), event.optJSONObject("step") ?: malformed())
+            "step.delta" -> delta(index(event), event.optJSONObject("delta") ?: malformed())
             "step.stop" -> {
                 stop(index(event))
                 event.optJSONObject("usage")?.let(::mergeUsage)
@@ -97,7 +97,7 @@ internal class GeminiInteractionsStream(
         return true
     }
 
-    private fun start(index: Int, raw: JSONObject, receivedAtNanos: Long?) {
+    private fun start(index: Int, raw: JSONObject) {
         if (index in steps || steps.size >= MAX_STEPS) malformed()
         val step = JSONObject(raw.toString())
         val type = string(step, "type")
@@ -114,7 +114,7 @@ internal class GeminiInteractionsStream(
                 validateTextContents(items)
                 onEvent(ProviderEvent.BlockStart(state.kind!!, index))
                 val initial = plainText(items)
-                if (initial.isNotEmpty()) onEvent(ProviderEvent.BlockDelta(state.kind!!, index, initial, receivedAtNanos))
+                if (initial.isNotEmpty()) onEvent(ProviderEvent.BlockDelta(state.kind!!, index, initial))
             }
             "function_call" -> {
                 val id = string(step, "id")
@@ -137,7 +137,7 @@ internal class GeminiInteractionsStream(
         }
     }
 
-    private fun delta(index: Int, delta: JSONObject, receivedAtNanos: Long?) {
+    private fun delta(index: Int, delta: JSONObject) {
         val state = steps[index]?.takeUnless { it.stopped } ?: malformed()
         when (string(delta, "type")) {
             "text" -> {
@@ -145,7 +145,7 @@ internal class GeminiInteractionsStream(
                 val value = string(delta, "text", allowEmpty = true)
                 val part = lastText(state.step, "content")
                 part.put("text", part.getString("text") + value)
-                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, index, value, receivedAtNanos))
+                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, index, value))
             }
             "text_annotation_delta" -> {
                 requireType(state, "model_output")
@@ -162,7 +162,7 @@ internal class GeminiInteractionsStream(
                 val items = JSONArray().put(item)
                 validateTextContents(items)
                 state.step.getJSONArray("summary").put(JSONObject(item.toString()))
-                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, index, item.getString("text"), receivedAtNanos))
+                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.THINKING, index, item.getString("text")))
             }
             "thought_signature" -> {
                 requireType(state, "thought")
@@ -175,7 +175,7 @@ internal class GeminiInteractionsStream(
                 state.hasArgumentDelta = true
                 state.arguments.append(value)
                 if (state.arguments.length > MAX_ARGUMENT_CHARS) malformed("GEMINI_ARGUMENT_LIMIT")
-                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TOOL_CALL, index, value, receivedAtNanos))
+                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TOOL_CALL, index, value))
             }
             "google_search_call", "google_search_result" -> {
                 requireType(state, delta.getString("type"))

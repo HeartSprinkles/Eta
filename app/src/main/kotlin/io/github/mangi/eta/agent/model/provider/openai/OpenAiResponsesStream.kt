@@ -74,7 +74,6 @@ internal object OpenAiResponsesStream {
             kind: AssistantBlockKind,
             family: String,
             delta: String,
-            receivedAtNanos: Long?,
         ) {
             if (delta.isEmpty()) return
             val identity = event.contentIdentity(family)
@@ -99,7 +98,7 @@ internal object OpenAiResponsesStream {
                 }
             }
             block.content.append(delta)
-            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta, receivedAtNanos))
+            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta))
         }
 
         fun finishContentEvent(event: JSONObject, family: String, authoritativeKey: String) {
@@ -142,7 +141,7 @@ internal object OpenAiResponsesStream {
             }
         }
 
-        readProviderSse(stream, runController) { eventName, data, receivedAtNanos ->
+        readProviderSse(stream, runController) { eventName, data ->
             val payload = data.trim()
             if (payload == "[DONE]") return@readProviderSse true
             sawEvent = true
@@ -158,7 +157,6 @@ internal object OpenAiResponsesStream {
                             kind = AssistantBlockKind.TEXT,
                             family = RESPONSE_TEXT_FAMILY,
                             delta = delta,
-                            receivedAtNanos = receivedAtNanos,
                         )
                     }
                 }
@@ -176,7 +174,6 @@ internal object OpenAiResponsesStream {
                                 RESPONSE_REASONING_SUMMARY_FAMILY
                             },
                             delta = delta,
-                            receivedAtNanos = receivedAtNanos,
                         )
                     }
                 }
@@ -229,7 +226,6 @@ internal object OpenAiResponsesStream {
                                 AssistantBlockKind.TOOL_CALL,
                                 call.contentIndex,
                                 delta,
-                                receivedAtNanos,
                             ),
                         )
                     }
