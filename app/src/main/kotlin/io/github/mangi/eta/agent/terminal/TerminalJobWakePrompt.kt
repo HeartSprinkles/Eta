@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.terminal
 
 import android.content.Context
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.TerminalJobWakeRequest
 import java.security.MessageDigest
 
 /** Only the metadata needed for a text-only submission leaves the terminal task store. */
@@ -24,7 +25,7 @@ internal enum class TerminalJobWakeDispatch { Ready, InFlight, Accepted }
 
 internal object TerminalJobWakePrompt {
     // MainActivity is exported. Extras with IDs alone do not authorize model calls.
-    // Derive a notification-only capability without putting the process ownership token in the Intent.
+    // Derive an internal capability without putting the process ownership token in the Intent.
     fun authorization(task: DetachedTask): String = MessageDigest.getInstance("SHA-256")
         .digest("eta:job-wake:${task.id}:${task.startedAt}:${task.token}".toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
@@ -40,6 +41,16 @@ internal object TerminalJobWakePrompt {
             !MessageDigest.isEqual(authorization(task).toByteArray(), proof.toByteArray())
         ) return null
         return TerminalJobWake(task.id, target, task.startedAt, build(context, task))
+    }
+
+    fun automaticRequest(task: DetachedTask): TerminalJobWakeRequest? {
+        if (!task.autoContinue || !task.commandTask || task.completedAt == null ||
+            task.wakeDispatch != TerminalJobWakeDispatch.Ready ||
+            task.commandStatus !in setOf("completed", "failed", "timed_out")
+        ) return null
+        return TerminalJobWakeRequest.fromFields(
+            task.wakeConversationKey, task.id, authorization(task),
+        )
     }
 
     fun build(context: Context, task: DetachedTask): String {

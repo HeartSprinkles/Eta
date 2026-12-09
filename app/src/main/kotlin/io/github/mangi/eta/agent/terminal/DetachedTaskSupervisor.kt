@@ -61,6 +61,7 @@ internal class DetachedTaskSupervisor(
         description: String = "",
         timeoutMs: Long = 0,
         wakeConversationKey: String? = null,
+        autoContinue: Boolean = false,
     ): DaemonStartResult {
         if (identity != "root" && identity != "user") return DaemonStartResult.Failed("INVALID_ARGUMENT", "执行身份无效")
         if (identity == "root" && !rootAvailable()) return DaemonStartResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
@@ -76,7 +77,7 @@ internal class DetachedTaskSupervisor(
         val id = (if (commandTask) "job_" else "dm_") + UUID.randomUUID().toString().take(8)
         val token = UUID.randomUUID().toString().replace("-", "")
         if (commandTask) {
-            return startCommand(id, command, cwd, identity, environment, description, timeoutMs, wakeConversationKey)
+            return startCommand(id, command, cwd, identity, environment, description, timeoutMs, wakeConversationKey, autoContinue)
         }
         if (identity == "user") return startUserDaemon(id, token, command, cwd, environment)
         val wireDir = wireDaemonDir(environment)
@@ -239,7 +240,7 @@ internal class DetachedTaskSupervisor(
 
     private fun startCommand(id: String, command: String, cwd: String, identity: String,
         environment: TerminalEnvironment, description: String, timeoutMs: Long,
-        wakeConversationKey: String? = null): DaemonStartResult {
+        wakeConversationKey: String?, autoContinue: Boolean): DaemonStartResult {
         val workspace = if (identity == "user") TerminalRuntime.userWorkspacePath else TerminalRuntime.ROOT_WORKSPACE_PATH
         val wireDir = when {
             environment.isLinux -> LINUX_DAEMON_DIR
@@ -261,7 +262,8 @@ internal class DetachedTaskSupervisor(
         val task = DetachedTask(id, ownership.pid, ownership.token, command, cwd, identity, environment,
             logPath, System.currentTimeMillis(), LinuxEnvironmentPaths.backendOf(rootfsPath(environment)), workspace,
             commandTask = true, description = description, timeoutMs = timeoutMs,
-            isolatedGroup = ownership.isolatedGroup, wakeConversationKey = wakeConversationKey)
+            isolatedGroup = ownership.isolatedGroup, wakeConversationKey = wakeConversationKey,
+            autoContinue = autoContinue && !wakeConversationKey.isNullOrBlank())
         if (!synchronized(RECORDS_LOCK) { saveTasksLocked(loadTasksLocked() + task) }) {
             oneShotSupervisor.terminateAndReap(process)
             oneShotSupervisor.unregisterProcess(process)
