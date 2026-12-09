@@ -7,6 +7,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,6 +18,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class BackgroundCommandNotificationTest {
+    @Test fun summaryIsNormalizedAndTruncatedWithoutSplittingEmoji() {
+        val context = RuntimeEnvironment.getApplication()
+        val task = completedWakeJob("job_abcd1234").copy(description = "  检查\n\t" + "📄".repeat(250))
+        BackgroundCommandNotification.show(context, task)
+        val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
+        val expected = "检查 " + "📄".repeat(236) + "…"
+        assertEquals(expected, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(expected, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test fun whitespaceOnlySummaryFallsBackToTerminalHint() {
+        val context = RuntimeEnvironment.getApplication()
+        val task = completedWakeJob("job_abcd1234").copy(description = " \n\t ")
+        BackgroundCommandNotification.show(context, task)
+        val notification = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
+        assertEquals(context.getString(R.string.execution_bg_cmd_open_hint),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
     @Test fun notificationShowsOutcomeAndOpensTerminalWithoutCommandOrLogContents() {
         val context = RuntimeEnvironment.getApplication()
         val task = DetachedTask("notification-job", 42, "token", "echo secret-command", "/private", "user",
@@ -29,7 +49,11 @@ class BackgroundCommandNotificationTest {
             notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
         )
         assertEquals("生成报告", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("生成报告", notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
         assertFalse(notification.extras.toString().contains("secret-command"))
+        assertFalse(notification.extras.toString().contains("/private"))
+        assertNull(notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertNull(notification.publicVersion.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
         assertEquals(MainActivity.ACTION_OPEN_TERMINAL, shadowOf(notification.contentIntent).savedIntent.action)
     }
