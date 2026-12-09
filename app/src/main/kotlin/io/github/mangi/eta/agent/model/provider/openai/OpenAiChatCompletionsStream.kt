@@ -54,7 +54,7 @@ internal object OpenAiChatCompletionsStream {
             activeVisibleBlock = null
         }
 
-        fun appendVisibleDelta(kind: AssistantBlockKind, delta: String, receivedAtNanos: Long?) {
+        fun appendVisibleDelta(kind: AssistantBlockKind, delta: String) {
             if (delta.isEmpty()) return
             var block = activeVisibleBlock
             if (block?.kind != kind) {
@@ -68,10 +68,10 @@ internal object OpenAiChatCompletionsStream {
                 }
             }
             block.content.append(delta)
-            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta, receivedAtNanos))
+            onEvent(ProviderEvent.BlockDelta(kind, block.contentIndex, delta))
         }
 
-        readProviderSse(stream, runController) { _, data, receivedAtNanos ->
+        readProviderSse(stream, runController) { _, data ->
             sawStreamData = true
             val payload = data.trim()
             if (payload == "[DONE]") {
@@ -102,13 +102,13 @@ internal object OpenAiChatCompletionsStream {
             val reasoningDelta = plainReasoning?.second ?: detailsDeltaText
             if (reasoningDelta.isNotEmpty()) {
                 reasoningContent.append(reasoningDelta)
-                appendVisibleDelta(AssistantBlockKind.THINKING, reasoningDelta, receivedAtNanos)
+                appendVisibleDelta(AssistantBlockKind.THINKING, reasoningDelta)
             }
             if (delta.has("content") && !delta.isNull("content")) {
                 val text = delta.optString("content")
                 if (text.isNotEmpty()) {
                     content.append(text)
-                    appendVisibleDelta(AssistantBlockKind.TEXT, text, receivedAtNanos)
+                    appendVisibleDelta(AssistantBlockKind.TEXT, text)
                 }
             }
             val deltaToolCalls = delta.optJSONArray("tool_calls") ?: JSONArray()
@@ -144,7 +144,6 @@ internal object OpenAiChatCompletionsStream {
                             kind = AssistantBlockKind.TOOL_CALL,
                             index = call.contentIndex,
                             delta = argsDelta,
-                            receivedAtNanos = receivedAtNanos,
                         ),
                     )
                 }

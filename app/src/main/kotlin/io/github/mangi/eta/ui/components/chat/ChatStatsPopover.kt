@@ -51,9 +51,7 @@ import androidx.compose.ui.window.PopupProperties
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
-import io.github.mangi.eta.ui.model.TokenSpeed
 import io.github.mangi.eta.ui.model.TokenUsageUi
-import io.github.mangi.eta.ui.model.chatSpeedMetrics
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -94,7 +92,13 @@ internal fun TurnStatsPill(
     val toolMs = usage.toolMs ?: 0L
     val ttftSteps = usage.ttftSteps ?: if (usage.ttftMs != null) 1 else 0
     val avgTtftMs = if (ttftSteps > 0 && usage.ttftMs != null) usage.ttftMs / ttftSteps else null
-    val speedText = tokenSpeedText(TokenSpeed.of(usage.chatSpeedMetrics()))
+    val decodeTokens = usage.decodeTokens ?: usage.outputTokens
+    val tps = if (usage.decodeMs != null && usage.decodeMs > 0L && decodeTokens != null && decodeTokens > 0) {
+        decodeTokens.toDouble() / (usage.decodeMs.toDouble() / 1_000.0)
+    } else {
+        null
+    }
+    val speedText = tps?.let { "${formatTokensPerSecond(it)} tok/s" }
     val avgTtftText = avgTtftMs?.let { statDurationText(it) }
     val llmTimeText = if (llmMs > 0L) statDurationText(llmMs) else null
     val pillLabel = when {
@@ -236,7 +240,11 @@ internal fun ContextUsageStatsPopoverPopup(
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = tokenSpeedText(TokenSpeed.of(stats.speedMetrics))
+    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0) {
+        "${formatTokensPerSecond(stats.decodeTokens.toDouble() / (stats.decodeMs.toDouble() / 1_000.0))} tok/s"
+    } else {
+        null
+    }
 
     val body: @Composable ColumnScope.() -> Unit = {
         val totalTokens = if (stats.hasTokenUsage) stats.totalTokens else null
@@ -695,13 +703,6 @@ internal fun formatStatDuration(ms: Long): String {
     val minutes = totalSeconds / 60L
     val remSeconds = totalSeconds % 60L
     return AppStrings.get(R.string.stats_duration_min_sec, "%1\$d分%2\$d秒", minutes, remSeconds)
-}
-
-/** 流式窗口读数直接显示；端到端吞吐用 `≈` 区分。 */
-internal fun tokenSpeedText(speed: TokenSpeed): String? = when (speed) {
-    is TokenSpeed.Streamed -> "${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
-    is TokenSpeed.Approximate -> "≈${formatTokensPerSecond(speed.tokensPerSecond)} tok/s"
-    TokenSpeed.Unknown -> null
 }
 
 internal fun formatTokensPerSecond(tps: Double): String {

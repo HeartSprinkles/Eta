@@ -1,7 +1,6 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
-import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderAuthModes
@@ -44,7 +43,8 @@ internal data class SessionStatsSummaryUi(
     val toolMs: Long = 0L,
     val ttftMs: Long = 0L,
     val ttftSteps: Int = 0,
-    val speedMetrics: TokenSpeedMetrics? = null,
+    val decodeMs: Long = 0L,
+    val decodeTokens: Int = 0,
     val promptTokens: Int = 0,
     val uncachedInputTokens: Int = 0,
     val cacheWriteTokens: Int = 0,
@@ -83,7 +83,7 @@ internal data class SessionStatsSummaryUi(
             subagentOutputTokens
 
     val hasPerformanceStats: Boolean
-        get() = llmMs > 0L || toolMs > 0L || ttftSteps > 0 || speedMetrics != null
+        get() = llmMs > 0L || toolMs > 0L || ttftSteps > 0 || (decodeMs > 0L && decodeTokens > 0)
 }
 
 @Immutable
@@ -203,7 +203,8 @@ internal fun deriveSessionStatsSummary(messages: List<AgentChatMessageUi>): Sess
     var toolMs = 0L
     var ttftMs = 0L
     var ttftSteps = 0
-    var speedMetrics: TokenSpeedMetrics? = null
+    var decodeMs = 0L
+    var decodeTokens = 0
     var promptTokens = 0
     var uncachedInputTokens = 0
     var cacheWriteTokens = 0
@@ -242,8 +243,10 @@ internal fun deriveSessionStatsSummary(messages: List<AgentChatMessageUi>): Sess
                     ttftMs += usage.ttftMs
                     ttftSteps += recordedTtftSteps
                 }
-                usage.chatSpeedMetrics()?.let { turnMetrics ->
-                    speedMetrics = speedMetrics?.plus(turnMetrics) ?: turnMetrics
+                val turnDecodeTokens = usage.decodeTokens ?: usage.outputTokens
+                if (usage.decodeMs != null && usage.decodeMs > 0L && turnDecodeTokens != null && turnDecodeTokens > 0) {
+                    decodeMs += usage.decodeMs
+                    decodeTokens += turnDecodeTokens
                 }
                 val rawOut = usage.outputTokens ?: 0
                 val rawReasoning = usage.reasoningTokens ?: 0
@@ -314,7 +317,8 @@ internal fun deriveSessionStatsSummary(messages: List<AgentChatMessageUi>): Sess
         toolMs = toolMs,
         ttftMs = ttftMs,
         ttftSteps = ttftSteps,
-        speedMetrics = speedMetrics,
+        decodeMs = decodeMs,
+        decodeTokens = decodeTokens,
         promptTokens = promptTokens,
         uncachedInputTokens = uncachedInputTokens,
         cacheWriteTokens = cacheWriteTokens,

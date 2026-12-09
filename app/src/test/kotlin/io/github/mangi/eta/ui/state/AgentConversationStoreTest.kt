@@ -7,7 +7,6 @@ import io.github.mangi.eta.agent.roleplay.CharacterCardCodec
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageLink
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
-import io.github.mangi.eta.agent.runtime.TokenSpeedMetrics
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
@@ -15,7 +14,6 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentMessageUi
-import io.github.mangi.eta.ui.model.MessageSourceUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -130,9 +128,7 @@ class AgentConversationStoreTest {
                         reasoningTokens = 20,
                         cachedTokens = 10,
                         cacheWriteTokens = 5,
-                        speedMetrics = TokenSpeedMetrics.forRequest(40, 1_500L, 600L),
                     ),
-                    sources = listOf(MessageSourceUi("https://example.com/source", "来源")),
                 ),
                 SystemNoticeMessageUi(
                     id = "compaction-1",
@@ -198,26 +194,6 @@ class AgentConversationStoreTest {
         assertEquals(ReasoningEffort.HIGH, restored.reasoningEffort)
         assertEquals(conversation.messages, restored.messages)
         assertEquals(conversation.history, restored.history)
-    }
-
-    @Test
-    fun oldSourceRecordsAndLegacyTimingsStillLoadWithoutSpeedEvidence() = runBlocking {
-        val dao = EtaDatabase.get(context).conversationDao()
-        dao.insertConversations(listOf(ConversationEntity(
-            id = "legacy-speed", title = "旧会话", thinkingEnabled = false, createdAt = 1L, updatedAt = 1L,
-        )))
-        dao.insertMessages(listOf(ConversationMessageEntity(
-            id = "legacy-answer", conversationId = "legacy-speed", sortIndex = 0, type = "assistant", content = "旧回复",
-            outputTokens = 100, stepCount = 1, llmMs = 1_500L, ttftMs = 1_000L, decodeMs = 500L, decodeTokens = 100,
-            sourcesJson = """[{"url":"https://example.com/old","title":"旧来源"}]""",
-        )))
-        dao.insertState(ConversationStateEntity(selectedConversationId = "legacy-speed"))
-
-        val message = AgentConversationStore.load(context).conversationsById.getValue("legacy-speed")
-            .messages.single() as AgentMessageUi
-        assertEquals(listOf(MessageSourceUi("https://example.com/old", "旧来源")), message.sources)
-        assertEquals(100, message.usage?.decodeTokens)
-        assertEquals(null, message.usage?.speedMetrics)
     }
 
     @Test

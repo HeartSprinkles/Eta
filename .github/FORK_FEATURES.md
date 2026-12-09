@@ -8,7 +8,6 @@
 | 用量标题采用 K/M/B 缩写时，明细另列「精确合计」；统计仍只按已加载的数据计算 | `ui/components/chat/TokenAmountFormat.kt`、`ChatStatsPopover.kt` | `TokenAmountFormatTest`、`ExactTokenTotalDetailTest`：缩写阈值、进位与本地化精确合计 |
 | 正式 / Debug 安装身份均独立于上游，三者可共存安装 | `core/ForkPackageIdentity.kt`、`gradle/fork-debug.gradle`；清单权限、authority 与安装包标识同步；自身画布路由与 ColorOS 后台设置使用实际包名 | `ForkComponentIdentityTest`、`AssistantBindingTest`、`CanvasRoutingPolicyTest`、`EntrySurfaceGuardTest`；实际 Debug / Release APK 权限、authority、组件类名验证 |
 | 只有用户点按完成通知的「继续处理」，才按明确的 `job_id` 向原会话提交纯文本；不消费草稿或附件，不自动读取或附带日志。确认未受理时可再点按，投递结果不明时不盲目重发 | `agent/terminal/TerminalJobWakePrompt.kt`、`BackgroundCommandNotification.kt`；`ui/state/AgentAppState.kt` 负责独立提交 | `TerminalJobWakePromptTest`、`MainActivityLaunchRequestsTest`、`AgentAppStateTerminalJobWakeTest`：任务与会话绑定、草稿隔离、重试与去重 |
-| tok/s 按请求配对输出 token 与客户端内容到达时间，不是服务端解码速度；混合口径或缺少可靠到达窗口时，以配对的端到端吞吐显示 `≈`，无可靠配对则不显示 | `agent/model/ModelRequestTiming.kt`、`TurnMetricsAccumulator.kt`；`ui/model/TokenSpeed.kt` | `ModelRequestTimingTest`、`TokenSpeedTest`：到达窗口、混合请求与缺失数据的降级 |
 
 Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；对应测试在 `app/src/test/kotlin/io/github/mangi/eta/`。
 
