@@ -29,6 +29,8 @@ internal object TerminalRuntime {
             logger = AndroidAgentLogger,
             acquireLease = { onStop -> AgentExecutionService.acquire(app, "terminal-background-commands", onStop = onStop) },
             releaseLease = { AgentExecutionService.release("terminal-background-commands") },
+            onRunning = { BackgroundCommandNotification.showRunning(app, it) },
+            onNoLongerRunning = { BackgroundCommandNotification.dismissRunning(app, it) },
             onCompleted = {
                 BackgroundCommandNotification.show(app, it)
                 onCommandCompleted(it)
