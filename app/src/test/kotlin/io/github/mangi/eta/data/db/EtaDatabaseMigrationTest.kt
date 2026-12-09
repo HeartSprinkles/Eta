@@ -22,6 +22,59 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class EtaDatabaseMigrationTest {
     @Test
+    fun installedVersion32DropsOnlyRetiredRecordsAndPreservesConversations() {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val fixture = ConversationEntity(
+            id = "fixture-conversation",
+            title = "Synthetic retained conversation",
+            thinkingEnabled = false,
+            createdAt = 1L,
+            updatedAt = 2L,
+        )
+        EtaDatabase.closeForTests()
+        context.deleteDatabase("eta.db")
+        try {
+            val initial = EtaDatabase.get(context)
+            runBlocking(Dispatchers.IO) {
+                initial.conversationDao().insertConversations(listOf(fixture))
+            }
+            // The old and new schemas differ only by this table. Recreate the installed v32
+            // schema and user_version, then reopen through the production Room builder.
+            initial.openHelper.writableDatabase.apply {
+                execSQL(
+                    "CREATE TABLE IF NOT EXISTS privacy_masking_records (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, created_at INTEGER NOT NULL, " +
+                        "purpose TEXT NOT NULL, categories_json TEXT NOT NULL, outcome TEXT NOT NULL, " +
+                        "session_hash TEXT NOT NULL)"
+                )
+                execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_privacy_masking_records_created_at " +
+                        "ON privacy_masking_records(created_at)"
+                )
+                execSQL(
+                    "INSERT INTO privacy_masking_records " +
+                        "(created_at, purpose, categories_json, outcome, session_hash) " +
+                        "VALUES (1, 'fixture', '{}', 'fixture', 'fixture')"
+                )
+                version = 32
+            }
+            EtaDatabase.closeForTests()
+
+            val upgraded = EtaDatabase.get(context)
+            assertEquals(listOf(fixture), runBlocking(Dispatchers.IO) {
+                upgraded.conversationDao().conversationEntities()
+            })
+            upgraded.openHelper.readableDatabase.query(
+                "SELECT name FROM sqlite_master WHERE name IN " +
+                    "('privacy_masking_records', 'index_privacy_masking_records_created_at')"
+            ).use { cursor -> assertEquals("retired table and index must be removed", 0, cursor.count) }
+        } finally {
+            EtaDatabase.closeForTests()
+            context.deleteDatabase("eta.db")
+        }
+    }
+
+    @Test
     fun migration6To23PreservesDataAndMovesCompleteConversationContext() {
         val context = RuntimeEnvironment.getApplication() as Context
         val databaseName = "migration-${UUID.randomUUID()}.db"
