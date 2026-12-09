@@ -13,6 +13,8 @@ import io.github.mangi.eta.ui.MainActivity
 internal object BackgroundCommandNotification {
     private const val CHANNEL = "eta_background_commands"
     private const val NOTIFICATION_ID = 1124
+    private const val MAX_SUMMARY_CODE_POINTS = 240
+    private val summaryWhitespace = Regex("[\\p{Z}\\p{Cc}]+")
 
     fun show(context: Context, task: DetachedTask) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -33,18 +35,26 @@ internal object BackgroundCommandNotification {
             "interrupted" -> context.getString(R.string.execution_bg_cmd_interrupted)
             else -> context.getString(R.string.execution_bg_cmd_failed)
         }
+        val summary = taskSummary(task.description)
+            .ifBlank { context.getString(R.string.execution_bg_cmd_open_hint) }
+        val publicNotification = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .build()
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(0xFF4285F4.toInt())
             .setContentTitle(title)
-            .setContentText(task.description.ifBlank { context.getString(R.string.execution_bg_cmd_open_hint) })
+            .setContentText(summary)
+            .setStyle(Notification.BigTextStyle().bigText(summary))
             .setSubText(task.exitCode?.let { context.getString(R.string.execution_bg_cmd_exit_code, it) })
             .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
         continueIntent(context, task)?.let { intent ->
-            // Only this explicit action authorizes a continuation; the notification body still just opens Terminal.
+            // This action authorizes manual continuation; the notification body still just opens Terminal.
             val wake = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(
                 Notification.Action.Builder(
@@ -56,6 +66,13 @@ internal object BackgroundCommandNotification {
         }
         val notification = builder.build()
         if (manager.areNotificationsEnabled()) manager.notify(task.id, NOTIFICATION_ID, notification)
+    }
+
+    private fun taskSummary(description: String): String {
+        val normalized = description.replace(summaryWhitespace, " ").trim()
+        if (normalized.codePointCount(0, normalized.length) <= MAX_SUMMARY_CODE_POINTS) return normalized
+        val end = normalized.offsetByCodePoints(0, MAX_SUMMARY_CODE_POINTS - 1)
+        return normalized.substring(0, end).trimEnd() + "…"
     }
 
     fun continueIntent(context: Context, task: DetachedTask): Intent? {
