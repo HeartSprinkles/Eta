@@ -16,6 +16,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.core.ForkPackageIdentity
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.Json
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
+import io.github.mangi.eta.agent.terminal.TerminalJobWake
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 import io.github.mangi.eta.agent.runtime.archive.AgentLegacyConversationProjection
@@ -111,7 +113,10 @@ internal object AgentRuntimeWire {
     /** client -> service：单独取消当前活跃 run 中的某一个子智能体实例，不中断父运行或兄弟实例。 */
     const val MSG_CANCEL_SUBAGENT = 20
 
-    private const val MODULE_PACKAGE = "io.github.mangi.eta"
+    /** Wake only: admission is definitive; MSG_REQUEST_INGESTED also fires on rejection. */
+    const val MSG_WAKE_ADMITTED = 21
+
+    private val MODULE_PACKAGE = ForkPackageIdentity.packageName
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
 
     private const val KEY_TYPE = "type"
@@ -271,6 +276,9 @@ internal object AgentRuntimeWire {
         }
     }
 
+    fun RunRequest.isTerminalJobWake(): Boolean =
+        handoff?.source == AGENT_UI_HANDOFF_SOURCE && runId.startsWith(TerminalJobWake.RUN_ID_PREFIX)
+
     @Serializable
     data class RunResult(
         val runId: String,
@@ -283,6 +291,7 @@ internal object AgentRuntimeWire {
         val contextSnapshotRef: String = "",
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
+        val notAdmitted: Boolean = false,
     )
 
     data class EntryHandoff(
@@ -675,6 +684,7 @@ internal object AgentRuntimeWire {
             ),
         )
         putString(KEY_ERROR, error?.boundedText(MAX_DRAIN_CONTENT_CHARS))
+        if (notAdmitted) putBoolean("not_admitted", true)
         putString(
             KEY_TRANSCRIPT_JSON,
             if (compactForDrain) {
@@ -695,6 +705,7 @@ internal object AgentRuntimeWire {
             ok = bundle.getBoolean(KEY_OK),
             content = bundle.getString(KEY_CONTENT).orEmpty(),
             error = bundle.getString(KEY_ERROR),
+            notAdmitted = bundle.getBoolean("not_admitted"),
             reasoningContent = bundle.getString(KEY_REASONING_CONTENT).orEmpty(),
             transcript = AgentConversationCodec.decodeTranscript(bundle.getString(KEY_TRANSCRIPT_JSON)),
         )

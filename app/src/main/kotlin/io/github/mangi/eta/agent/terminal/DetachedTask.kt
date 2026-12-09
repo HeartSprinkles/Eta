@@ -23,6 +23,9 @@ internal data class DetachedTask(
     val endReason: String? = null,
     val completionNotified: Boolean = false,
     val isolatedGroup: Boolean? = null,
+    /** 启动该命令的会话；非空时完成通知会提供“继续处理”入口。 */
+    val wakeConversationKey: String? = null,
+    val wakeDispatch: TerminalJobWakeDispatch = TerminalJobWakeDispatch.Ready,
 )
 
 internal data class DetachedTaskStatus(
@@ -63,6 +66,8 @@ internal fun DetachedTask.toRecordJson(): JSONObject = JSONObject()
     .put("end_reason", endReason ?: JSONObject.NULL)
     .put("completion_notified", completionNotified)
     .put("isolated_group", isolatedGroup ?: JSONObject.NULL)
+    .put("wake_conversation_key", wakeConversationKey ?: JSONObject.NULL)
+    .put("wake_dispatch", wakeDispatch.name)
 
 internal fun JSONObject.toDetachedTask(): DetachedTask = DetachedTask(
     id = getString("id"),
@@ -88,6 +93,12 @@ internal fun JSONObject.toDetachedTask(): DetachedTask = DetachedTask(
     endReason = if (isNull("end_reason")) null else getString("end_reason"),
     completionNotified = optBoolean("completion_notified", false),
     isolatedGroup = if (isNull("isolated_group")) null else getBoolean("isolated_group"),
+    wakeConversationKey = optString("wake_conversation_key").takeIf { it.isNotBlank() && it != "null" },
+    wakeDispatch = TerminalJobWakeDispatch.entries.firstOrNull { it.name == optString("wake_dispatch") }
+        // A v1 wake_submitted flag was set at Room commit, not Runtime admission.
+        ?: if (has("wake_dispatch") || optBoolean("wake_submitted", false)) {
+            TerminalJobWakeDispatch.InFlight
+        } else TerminalJobWakeDispatch.Ready,
 )
 
 internal val DetachedTask.commandStatus: String get() = when {

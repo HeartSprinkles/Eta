@@ -46,5 +46,11 @@ class AgentNavigator(
         }
     }
 
+    internal fun removeRetiredRoutes() {
+        if (backStack.remove(AppRoute.RetiredPrivacySettings) && backStack.isEmpty()) {
+            backStack.add(AppRoute.Home)
+        }
+    }
+
     fun current(): NavKey? = backStack.lastOrNull()
 }

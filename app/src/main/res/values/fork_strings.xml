@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_stats_usage_title">Usage</string>
+    <string name="chat_stats_exact_total">Exact total</string>
+    <string name="execution_bg_cmd_continue">Continue</string>
+    <string name="ui_update_no_release">No update available</string>
+    <string name="ui_about_view_independent_release">View stable releases (separate install)</string>
+    <string name="execution_bg_cmd_wake_prompt">Background job finished (job_id=%1$s, status=%2$s%3$s).\nContinue the original task. If output is needed, use terminal_job with action=read for this job ID.</string>
+    <string name="execution_bg_cmd_wake_queued">%1$s: queued in the original conversation.</string>
+    <string name="execution_bg_cmd_wake_submitted">%1$s: submitted to the original conversation.</string>
+    <string name="execution_bg_cmd_wake_duplicate">%1$s: already submitted.</string>
+    <string name="execution_bg_cmd_wake_unavailable">%1$s: the job or original conversation is no longer available.</string>
+    <string name="execution_bg_cmd_wake_retry">%1$s: could not continue yet. Tap Continue in the notification again when ready.</string>
+    <string name="execution_bg_cmd_wake_unknown">%1$s: delivery could not be verified. Check the original conversation; Eta will not resend it without confirmation.</string>
+    <string name="execution_bg_cmd_wake_stay">%1$s: stayed on this page to keep your work intact.</string>
+    <string name="execution_bg_cmd_wake_view">View original conversation</string>
+    <string name="execution_bg_cmd_wake_preview">Recent messages · read only</string>
+    <string name="execution_bg_cmd_wake_preview_empty">No text messages to preview.</string>
+</resources>

@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -257,10 +258,12 @@ internal fun ContextUsageStatsPopoverPopup(
     // 整张统计卡包成单一 Column，避免末尾「压缩上下文」按钮落到第 9 个子节点而被漏算裁切。
     val body: @Composable ColumnScope.() -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
+            val totalTokens = if (stats.hasTokenUsage) stats.totalTokens else null
+            val locale = LocalConfiguration.current.locales[0]
             StatsSectionHeader(
                 icon = ChatActionIcons.Database,
                 title = stringResource(if (stats.hasTokenUsage) R.string.stats_token_usage else R.string.ui_contextual_usage_d12810),
-                value = if (stats.hasTokenUsage) "${formatExactTokenCount(stats.totalTokens)} tok" else null,
+                value = totalTokens?.let { "${formatTokenAmount(it, locale)} tok" },
             )
             StatsSectionDivider()
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -277,6 +280,12 @@ internal fun ContextUsageStatsPopoverPopup(
                             lineHeight = 18.sp,
                         ),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                formatExactTokenTotalDetail(totalTokens, locale)?.let { exactTotal ->
+                    StatsDetailRow(
+                        label = stringResource(R.string.chat_stats_exact_total),
+                        value = "$exactTotal tok",
                     )
                 }
                 if (stats.hasTokenUsage) {
