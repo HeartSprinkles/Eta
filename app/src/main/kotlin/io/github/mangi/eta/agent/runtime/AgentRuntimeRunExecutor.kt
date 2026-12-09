@@ -282,6 +282,7 @@ internal class AgentRuntimeRunExecutor(
                 pendingSkillConflict = pendingSkillConflict,
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
                 terminalExecutionContextOverride = effectiveTerminalContext,
+                terminalWakeConversation = { conversationId },
             )
             val routingExecutor = RoutingToolExecutor(
                 local = executor,

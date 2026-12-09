@@ -36,11 +36,13 @@ internal class BackgroundTerminalJobs(
         environment: TerminalEnvironment,
         description: String,
         timeoutMs: Long,
+        wakeConversationKey: String? = null,
     ): String {
         if (closed) return failure("BACKGROUND_CLOSED", "后台命令宿主已关闭")
         if (!lease()) return failure("BACKGROUND_START_NOT_ALLOWED", "系统未允许启动后台执行，请返回 Eta 后重试")
         return when (val result = launcher.start(command, cwd, identity, environment,
-            commandTask = true, description = description, timeoutMs = timeoutMs.coerceAtLeast(0))) {
+            commandTask = true, description = description, timeoutMs = timeoutMs.coerceAtLeast(0),
+            wakeConversationKey = wakeConversationKey)) {
             is DaemonStartResult.Failed -> {
                 if (monitor == null) release()
                 failure(result.code, result.message)
@@ -57,6 +59,14 @@ internal class BackgroundTerminalJobs(
         val tasks = supervisor.list().filter { it.task.commandTask && (!activeOnly || it.task.completedAt == null) }
         return base("list").put("tasks", JSONArray(tasks.map { taskJson(it.task) })).toString()
     }
+
+    // Unlike list/read, inspecting a clicked task must neither refresh processes nor read its log.
+    fun findWakeTask(id: String): DetachedTask? = supervisor.findTask(id, strict = true)
+
+    fun wakeDispatch(wake: TerminalJobWake): TerminalJobWakeDispatch? = supervisor.wakeDispatch(wake)
+
+    fun updateWakeDispatch(wake: TerminalJobWake, next: TerminalJobWakeDispatch): Boolean =
+        supervisor.updateWakeDispatch(wake, next)
 
     fun read(id: String, maxBytes: Int = 16_000): String {
         refresh()

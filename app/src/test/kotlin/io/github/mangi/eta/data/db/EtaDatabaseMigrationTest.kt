@@ -22,6 +22,79 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class EtaDatabaseMigrationTest {
     @Test
+    fun installedForkVersion31UpgradesWithoutCreatingRetiredRecords() = assertForkUpgrade(31)
+
+    @Test
+    fun installedForkVersion32DropsRetiredRecordsAndPreservesConversations() = assertForkUpgrade(32)
+
+    @Test
+    fun installedForkVersion33GetsUpstreamProjectsAndProviderFields() = assertForkUpgrade(33)
+
+    private fun assertForkUpgrade(installedVersion: Int) {
+        val context = RuntimeEnvironment.getApplication() as Context
+        val fixture = ConversationEntity(
+            id = "fixture-conversation",
+            title = "Synthetic retained conversation",
+            thinkingEnabled = false,
+            createdAt = 1L,
+            updatedAt = 2L,
+        )
+        EtaDatabase.closeForTests()
+        context.deleteDatabase("eta.db")
+        try {
+            val initial = EtaDatabase.get(context)
+            runBlocking(Dispatchers.IO) {
+                initial.conversationDao().insertConversations(listOf(fixture))
+            }
+            // Reconstruct the pre-upstream fork schema from the current Room fixture.
+            initial.openHelper.writableDatabase.apply {
+                execSQL("DROP INDEX index_conversations_project_id")
+                execSQL("ALTER TABLE conversations DROP COLUMN project_id")
+                execSQL("DROP TABLE projects")
+                listOf("api_protocol_override", "base_url_override", "max_output_tokens").forEach {
+                    execSQL("ALTER TABLE provider_models DROP COLUMN $it")
+                }
+                if (installedVersion == 32) {
+                    execSQL(
+                        "CREATE TABLE IF NOT EXISTS privacy_masking_records (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, created_at INTEGER NOT NULL, " +
+                            "purpose TEXT NOT NULL, categories_json TEXT NOT NULL, outcome TEXT NOT NULL, " +
+                            "session_hash TEXT NOT NULL)"
+                    )
+                    execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_privacy_masking_records_created_at " +
+                            "ON privacy_masking_records(created_at)"
+                    )
+                    execSQL(
+                        "INSERT INTO privacy_masking_records " +
+                            "(created_at, purpose, categories_json, outcome, session_hash) " +
+                            "VALUES (1, 'fixture', '{}', 'fixture', 'fixture')"
+                    )
+                }
+                version = installedVersion
+            }
+            EtaDatabase.closeForTests()
+
+            val upgraded = EtaDatabase.get(context)
+            assertEquals(listOf(fixture), runBlocking(Dispatchers.IO) {
+                upgraded.conversationDao().conversationEntities()
+            })
+            val schema = upgraded.openHelper.readableDatabase
+            assertEquals(34, schema.version)
+            schema.query("SELECT id FROM projects LIMIT 1").use { assertEquals(0, it.count) }
+            schema.query("SELECT api_protocol_override, base_url_override, max_output_tokens FROM provider_models")
+                .use { assertEquals(3, it.columnCount) }
+            schema.query(
+                "SELECT name FROM sqlite_master WHERE name IN " +
+                    "('privacy_masking_records', 'index_privacy_masking_records_created_at')"
+            ).use { cursor -> assertEquals("retired table and index must be removed", 0, cursor.count) }
+        } finally {
+            EtaDatabase.closeForTests()
+            context.deleteDatabase("eta.db")
+        }
+    }
+
+    @Test
     fun migration6To23PreservesDataAndMovesCompleteConversationContext() {
         val context = RuntimeEnvironment.getApplication() as Context
         val databaseName = "migration-${UUID.randomUUID()}.db"

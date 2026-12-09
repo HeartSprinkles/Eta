@@ -13,8 +13,10 @@ internal data class AgentTokenUsage(
     val toolMs: Long? = null,
     val ttftMs: Long? = null,
     val ttftSteps: Int? = null,
+    // Legacy totals do not establish a content window. Keep their wire format for old runs.
     val decodeMs: Long? = null,
     val decodeTokens: Int? = null,
+    val speedMetrics: TokenSpeedMetrics? = null,
 ) {
     val isEmpty: Boolean
         get() = contextTokens == null &&
@@ -29,7 +31,8 @@ internal data class AgentTokenUsage(
             ttftMs == null &&
             ttftSteps == null &&
             decodeMs == null &&
-            decodeTokens == null
+            decodeTokens == null &&
+            speedMetrics == null
 
     companion object {
         const val REQUEST_KIND_CHAT = "chat"

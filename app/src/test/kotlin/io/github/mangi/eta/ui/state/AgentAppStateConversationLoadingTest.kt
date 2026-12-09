@@ -140,7 +140,11 @@ class AgentAppStateConversationLoadingTest {
         val state = AgentAppState(context, scope)
 
         repeat(10) { state.loadEarlierMessages() }
-        awaitCondition { !state.isLoadingEarlierMessages }
+        awaitCondition {
+            !state.isLoadingEarlierMessages &&
+                state.homeState.messages.size == 256 &&
+                state.homeState.messages.firstOrNull()?.id == "first-344"
+        }
 
         assertEquals(256, state.homeState.messages.size)
         assertEquals(256, state.homeState.messages.map { it.id }.distinct().size)
@@ -218,9 +222,25 @@ class AgentAppStateConversationLoadingTest {
             state.loadEarlierMessages()
             awaitCondition { !state.isLoadingEarlierMessages }
         }
-        state.updateHistoryViewport(atLatest = true)
-        state.updateHistoryViewport(atLatest = false)
-        state.loadEarlierMessages()
+        assertEquals(512, state.homeState.messages.size)
+
+        // Hold the save that page release must await, rather than racing it against the next viewport update.
+        val persistenceGate = CompletableDeferred<Unit>()
+        val persistenceJobField = AgentAppState::class.java.getDeclaredField("persistenceJob").apply { isAccessible = true }
+        persistenceJobField.set(state, persistenceGate)
+        try {
+            state.updateHistoryViewport(atLatest = true)
+            awaitCondition { persistenceJobField.get(state) !== persistenceGate }
+            assertEquals(ConversationHistoryLoadState.Loading, state.historyLoadState)
+
+            state.updateHistoryViewport(atLatest = false)
+            assertEquals(ConversationHistoryLoadState.Idle, state.historyLoadState)
+            assertEquals(512, state.homeState.messages.size)
+            state.loadEarlierMessages()
+            assertEquals(ConversationHistoryLoadState.Loading, state.historyLoadState)
+        } finally {
+            persistenceGate.complete(Unit)
+        }
         awaitCondition { !state.isLoadingEarlierMessages }
 
         assertEquals(600, state.homeState.messages.size)

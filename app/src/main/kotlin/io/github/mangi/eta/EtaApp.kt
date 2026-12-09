@@ -29,6 +29,7 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         AppStrings.init(this)
         Prefs.initLocal(this)
         if (!AppProcessPolicy.shouldInitializeFullRuntime(Application.getProcessName(), packageName)) {
@@ -61,6 +62,11 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
     }
 
     companion object {
+        /** 当前进程的 Application 实例；辅助进程也可能持有，用于取容器作用域。 */
+        @Volatile
+        var instance: EtaApp? = null
+            private set
+
         @Volatile
         var serviceInstance: XposedService? = null
             private set

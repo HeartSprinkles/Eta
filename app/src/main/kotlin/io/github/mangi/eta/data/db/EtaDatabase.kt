@@ -256,8 +256,29 @@ internal abstract class EtaDatabase : RoomDatabase() {
         }
 
         internal val MIGRATION_33_34 = Migration(33, 34) { database ->
+            // Released fork v32 and the removal-only fork v33 did not include projects.
+            // Upstream v33 already has these columns; preserve its data and avoid duplicate DDL.
+            if (!database.hasColumn("conversations", "project_id")) {
+                MIGRATION_31_32.migrate(database)
+            }
+            if (!database.hasColumn("provider_models", "api_protocol_override")) {
+                database.execSQL("ALTER TABLE provider_models ADD COLUMN api_protocol_override TEXT")
+            }
+            if (!database.hasColumn("provider_models", "base_url_override")) {
+                database.execSQL("ALTER TABLE provider_models ADD COLUMN base_url_override TEXT")
+            }
             database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER")
+            database.execSQL("DROP TABLE IF EXISTS privacy_masking_records")
         }
+
+        private fun androidx.sqlite.db.SupportSQLiteDatabase.hasColumn(table: String, column: String): Boolean =
+            query("PRAGMA table_info($table)").use { cursor ->
+                val nameIndex = cursor.getColumnIndexOrThrow("name")
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameIndex) == column) return@use true
+                }
+                false
+            }
 
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
             mapOf("runtime_results" to "run_id", "runtime_archive_runs" to "archive_run_id",
