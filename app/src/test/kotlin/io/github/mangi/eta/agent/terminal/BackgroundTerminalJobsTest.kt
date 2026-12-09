@@ -16,12 +16,15 @@ class BackgroundTerminalJobsTest {
     @get:Rule val temporary = TemporaryFolder()
     private val hosts = mutableListOf<BackgroundTerminalJobs>()
     private val notifications = AtomicInteger()
+    private val runningName = java.util.concurrent.atomic.AtomicReference<String>()
+    private val dismissedId = java.util.concurrent.atomic.AtomicReference<String>()
 
     private fun supervisor() = DetachedTaskSupervisor(NoopLogger, File(temporary.root, "tasks.json"),
         daemonDir = File(temporary.root, "logs").path, rootAvailable = { false })
 
     private fun host(supervisor: DetachedTaskSupervisor) = BackgroundTerminalJobs(supervisor, NoopLogger,
-        onCompleted = { notifications.incrementAndGet() }).also { hosts += it }
+        onCompleted = { notifications.incrementAndGet() },
+        onRunning = { runningName.set(it.description) }, onNoLongerRunning = { dismissedId.set(it) }).also { hosts += it }
 
     private fun controller(supervisor: DetachedTaskSupervisor, jobs: BackgroundTerminalJobs) =
         RootShellTerminalController(NoopLogger, detachedSupervisor = supervisor, backgroundJobs = jobs, rootAvailable = { false })
@@ -33,8 +36,10 @@ class BackgroundTerminalJobsTest {
         val jobs = host(supervisor)
         val first = controller(supervisor, jobs)
         val started = JSONObject(first.executeTool("terminal_job", JSONObject().put("action", "start")
-            .put("command", "sleep 0.3; printf '完成\\n'").put("description", "生成报告").put("cwd", temporary.root.path)))
+            .put("command", "sleep 0.3; printf '完成\\n'").put("name", "生成报告").put("cwd", temporary.root.path)))
         assertTrue(started.toString(), started.getBoolean("ok"))
+        assertEquals("生成报告", started.getString("name"))
+        assertEquals("生成报告", runningName.get())
         first.closeAll()
         val second = controller(supervisor, jobs)
         try {
@@ -44,6 +49,8 @@ class BackgroundTerminalJobsTest {
             assertFalse(waited.toString(), waited.getBoolean("running"))
             val result = JSONObject(second.executeTool("terminal_job", JSONObject().put("action", "read").put("job_id", jobId)))
             assertEquals("completed", result.getString("status"))
+            assertEquals("生成报告", result.getString("name"))
+            assertEquals(jobId, dismissedId.get())
             assertEquals(0, result.getInt("exit_code"))
             assertEquals("完成\n", result.getString("output"))
             assertEquals("完成\n", File(result.getString("output_path")).readText())

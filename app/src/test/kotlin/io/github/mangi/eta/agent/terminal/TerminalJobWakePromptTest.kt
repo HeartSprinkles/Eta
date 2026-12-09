@@ -141,6 +141,38 @@ class TerminalJobWakePromptTest {
         assertEquals(TerminalJobWakeDispatch.Ready, reopened.findTask(b.id, strict = true)?.wakeDispatch)
     }
 
+    @Test
+    fun `automatic continuation is explicit and uses the persisted original conversation`() {
+        val manual = completedWakeJob("job_abcd1234")
+        assertNull(TerminalJobWakePrompt.automaticRequest(manual))
+        val legacyRecord = manual.toRecordJson().apply { remove("auto_continue") }
+        assertFalse(legacyRecord.toDetachedTask().autoContinue)
+
+        val automatic = manual.copy(autoContinue = true)
+        writeTasks(automatic)
+        val persisted = requireNotNull(TerminalRuntime.backgroundJobs(context).findWakeTask(automatic.id))
+        val request = requireNotNull(TerminalJobWakePrompt.automaticRequest(persisted))
+        assertEquals(automatic.id, request.jobId)
+        assertEquals(manual.wakeConversationKey, request.conversationId)
+        assertNotNull(TerminalJobWakePrompt.load(context, request.jobId, request.conversationId, request.authorization))
+    }
+
+    @Test
+    fun `automatic continuation skips stopped interrupted unbound and already dispatched jobs`() {
+        val task = completedWakeJob("job_abcd1234").copy(autoContinue = true)
+        assertNotNull(TerminalJobWakePrompt.automaticRequest(task.copy(exitCode = 1)))
+        assertNotNull(TerminalJobWakePrompt.automaticRequest(task.copy(endReason = "timed_out")))
+        listOf(
+            task.copy(completedAt = null),
+            task.copy(commandTask = false),
+            task.copy(endReason = "stopped"),
+            task.copy(endReason = "interrupted"),
+            task.copy(wakeConversationKey = null),
+            task.copy(wakeDispatch = TerminalJobWakeDispatch.InFlight),
+            task.copy(wakeDispatch = TerminalJobWakeDispatch.Accepted),
+        ).forEach { assertNull(TerminalJobWakePrompt.automaticRequest(it)) }
+    }
+
     private fun writeTasks(vararg tasks: DetachedTask): File = DetachedTaskSupervisor.defaultRecordsFile(context).apply {
         writeText(JSONArray().apply { tasks.forEach { put(it.toRecordJson()) } }.toString())
         val jobs = TerminalRuntime.backgroundJobs(context)

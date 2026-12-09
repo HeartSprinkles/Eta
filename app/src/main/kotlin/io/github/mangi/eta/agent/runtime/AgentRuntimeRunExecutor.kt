@@ -21,6 +21,7 @@ import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.project.ProjectRunContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
+import io.github.mangi.eta.agent.terminal.TerminalJobWake
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
@@ -283,6 +284,7 @@ internal class AgentRuntimeRunExecutor(
                 virtualDisplayEnabled = { currentPermissions().virtualDisplay },
                 terminalExecutionContextOverride = effectiveTerminalContext,
                 terminalWakeConversation = { conversationId },
+                canAutoContinueTerminalJob = conversationId != null && !request.runId.startsWith(TerminalJobWake.RUN_ID_PREFIX),
             )
             val routingExecutor = RoutingToolExecutor(
                 local = executor,

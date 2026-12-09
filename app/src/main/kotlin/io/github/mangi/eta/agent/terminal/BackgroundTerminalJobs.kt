@@ -17,6 +17,8 @@ internal class BackgroundTerminalJobs(
     private val releaseLease: () -> Unit = {},
     private val onCompleted: (DetachedTask) -> Unit = {},
     private val completionNotificationsEnabled: () -> Boolean = { true },
+    private val onRunning: (DetachedTask) -> Unit = {},
+    private val onNoLongerRunning: (String) -> Unit = {},
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "eta-background-commands").apply { isDaemon = true }
@@ -26,6 +28,7 @@ internal class BackgroundTerminalJobs(
     private var monitor: ScheduledFuture<*>? = null
     private var leased = false
     private var closed = false
+    private val shownRunning = mutableSetOf<String>()
 
     @Synchronized
     fun start(
@@ -37,17 +40,19 @@ internal class BackgroundTerminalJobs(
         description: String,
         timeoutMs: Long,
         wakeConversationKey: String? = null,
+        autoContinue: Boolean = false,
     ): String {
         if (closed) return failure("BACKGROUND_CLOSED", "后台命令宿主已关闭")
         if (!lease()) return failure("BACKGROUND_START_NOT_ALLOWED", "系统未允许启动后台执行，请返回 Eta 后重试")
         return when (val result = launcher.start(command, cwd, identity, environment,
             commandTask = true, description = description, timeoutMs = timeoutMs.coerceAtLeast(0),
-            wakeConversationKey = wakeConversationKey)) {
+            wakeConversationKey = wakeConversationKey, autoContinue = autoContinue)) {
             is DaemonStartResult.Failed -> {
                 if (monitor == null) release()
                 failure(result.code, result.message)
             }
             is DaemonStartResult.Started -> {
+                showRunningOnce(result.task)
                 monitor()
                 taskJson(result.task).put("action", "start").toString()
             }
@@ -119,6 +124,17 @@ internal class BackgroundTerminalJobs(
             val expired = tasks.filter { it.running && it.task.timeoutMs > 0 && now - it.task.startedAt >= it.task.timeoutMs }
             expired.forEach { supervisor.stopCommand(it.task.id, "timed_out") }
             if (expired.isNotEmpty()) tasks = supervisor.list().filter { it.task.commandTask }
+            val running = tasks.filter { it.running && it.task.completedAt == null }
+            val runningIds = running.mapTo(mutableSetOf()) { it.task.id }
+            for (id in shownRunning - runningIds) {
+                try {
+                    onNoLongerRunning(id)
+                    shownRunning.remove(id)
+                } catch (failure: Exception) {
+                    logger.warn("Background command notification cleanup failed: type=${failure.javaClass.simpleName}")
+                }
+            }
+            running.forEach { showRunningOnce(it.task) }
             tasks.filter { it.task.completedAt != null && !it.task.completionNotified }.forEach { status ->
                 try {
                     onCompleted(status.task)
@@ -135,6 +151,17 @@ internal class BackgroundTerminalJobs(
             }
         } catch (failure: Exception) {
             logger.warn("Background command refresh failed: type=${failure.javaClass.simpleName}")
+        }
+    }
+
+    private fun showRunningOnce(task: DetachedTask) {
+        if (task.id in shownRunning) return
+        try {
+            if (!completionNotificationsEnabled()) return
+            onRunning(task)
+            shownRunning.add(task.id)
+        } catch (failure: Exception) {
+            logger.warn("Background command running notification failed: type=${failure.javaClass.simpleName}")
         }
     }
 
@@ -172,13 +199,14 @@ internal class BackgroundTerminalJobs(
     }
 
     private fun taskJson(task: DetachedTask): JSONObject = base("status")
-        .put("job_id", task.id).put("description", task.description)
+        .put("job_id", task.id).put("name", task.description).put("description", task.description)
         .put("environment", task.environment.wireName).put("identity", task.identity).put("cwd", task.cwd)
         .put("status", task.commandStatus).put("running", task.completedAt == null)
         .put("started_at", task.startedAt).put("completed_at", task.completedAt ?: JSONObject.NULL)
         .put("exit_code", task.exitCode ?: JSONObject.NULL).put("end_reason", task.endReason ?: JSONObject.NULL)
         .put("output_path", supervisor.hostDaemonPath(task, task.logPath)).put("output_environment", "android")
         .put("timeout_ms", task.timeoutMs)
+        .put("auto_continue", task.autoContinue)
         .put("completion_notifications_enabled", completionNotificationsEnabled())
 
     private fun base(action: String) = JSONObject().put("ok", true).put("tool", "terminal_job").put("action", action)
