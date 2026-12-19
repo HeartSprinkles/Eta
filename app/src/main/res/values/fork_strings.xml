@@ -6,7 +6,6 @@
     <string name="ui_update_no_release">No update available</string>
     <string name="ui_about_view_independent_release">View stable releases (separate install)</string>
     <string name="execution_bg_cmd_wake_prompt">Background job finished (job_id=%1$s, status=%2$s%3$s).\nContinue the original task. If output is needed, use terminal_job with action=read for this job ID.</string>
-    <string name="execution_bg_cmd_wake_queued">%1$s: queued in the original conversation.</string>
     <string name="execution_bg_cmd_wake_submitted">%1$s: submitted to the original conversation.</string>
     <string name="execution_bg_cmd_wake_duplicate">%1$s: already submitted.</string>
     <string name="execution_bg_cmd_wake_unavailable">%1$s: the job or original conversation is no longer available.</string>

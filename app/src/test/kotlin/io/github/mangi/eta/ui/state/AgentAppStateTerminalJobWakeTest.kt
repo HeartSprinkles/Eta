@@ -221,7 +221,7 @@ class AgentAppStateTerminalJobWakeTest {
     }
 
     @Test
-    fun twoJobsAndRepeatedTapDuringCompactionQueueAndDrainOnceWithoutTouchingDraft() {
+    fun twoJobsAndRepeatedTapDuringCompactionStayRetryableWithoutQueueingAndRunAfterTaskEnds() {
         val draft = editingDraft().copy(isStreaming = true, isCompacting = true)
         seed("original" to draft)
         val state = appState("original" to draft)
@@ -231,27 +231,28 @@ class AgentAppStateTerminalJobWakeTest {
         writeTasks(a, b)
 
         val first = state.submit(a)
-        awaitCondition { state.homeState.queuedMessages.size == 1 }
         val second = state.submit(b)
         var duplicateSeen = false
         val duplicate = state.submit(a) { duplicateSeen = true }
-        awaitCondition { state.homeState.queuedMessages.size == 2 && duplicateSeen }
-        assertEquals(listOf(a.id, b.id), state.homeState.queuedMessages.map { it.terminalJobWake?.jobId })
-        state.homeState.queuedMessages.forEach { queued ->
-            assertFalse(queued.immediateInterrupt)
-            assertTrue(queued.pendingImages.isEmpty())
-            assertTrue(queued.pendingFileReferences.isEmpty())
-        }
+        assertEquals(TerminalJobWakeOutcome.Retry, first.awaitOutcome())
+        assertEquals(TerminalJobWakeOutcome.Retry, second.awaitOutcome())
+        assertEquals(TerminalJobWakeOutcome.Retry, duplicate.awaitOutcome())
+        assertTrue(duplicateSeen)
+        assertTrue(state.homeState.queuedMessages.isEmpty())
+        assertTrue(starts.isEmpty())
         assertDraftUnchanged(draft, state.homeState)
-        assertFalse(first.isCompleted)
-        assertFalse(second.isCompleted)
+        assertEquals(TerminalJobWakeDispatch.Ready, wakeDispatch(a))
+        assertEquals(TerminalJobWakeDispatch.Ready, wakeDispatch(b))
         assertTrue(messages("original").none { it.id in setOf(a.messageId(), b.messageId()) })
 
         state.finishCompaction("compact")
 
-        assertEquals(TerminalJobWakeOutcome.Submitted, first.awaitOutcome())
-        assertEquals(TerminalJobWakeOutcome.Submitted, second.awaitOutcome())
-        assertEquals(TerminalJobWakeOutcome.Duplicate, duplicate.awaitOutcome())
+        assertEquals(TerminalJobWakeOutcome.Submitted, state.submit(a).awaitOutcome())
+        awaitCondition("the first wake run to settle") {
+            state.activeRunId("original") == null && !state.homeState.isStreaming
+        }
+        assertEquals(TerminalJobWakeOutcome.Submitted, state.submit(b).awaitOutcome())
+        assertEquals(TerminalJobWakeOutcome.Duplicate, state.submit(a).awaitOutcome())
         assertEquals(listOf(a.messageId(), b.messageId()), messages("original").map { it.id }
             .filter { it in setOf(a.messageId(), b.messageId()) })
         assertWakeMessage("original", a)
@@ -348,7 +349,7 @@ class AgentAppStateTerminalJobWakeTest {
     }
 
     @Test
-    fun verifiedNavigationOccursBeforeQueueDrainsAndDoesNotTakeBackSelection() {
+    fun verifiedNavigationOccursWhileBusyWithoutQueueingAndDoesNotTakeBackSelection() {
         val original = conversation("prior").copy(isStreaming = true, isCompacting = true)
         seed("selected" to conversation("selected"), "original" to original)
         val state = appState("original" to original)
@@ -357,14 +358,18 @@ class AgentAppStateTerminalJobWakeTest {
         writeTasks(task)
 
         val attempt = state.submit(task, onVerified = { assertTrue(state.openTerminalJobWakeConversation(it, true)) })
-        awaitCondition { state.homeState.queuedMessages.isNotEmpty() }
+        assertEquals(TerminalJobWakeOutcome.Retry, attempt.awaitOutcome())
         assertEquals("original", state.conversationPaneState.selectedConversationId)
+        assertTrue(state.homeState.queuedMessages.isEmpty())
         assertTrue(starts.isEmpty())
+        assertEquals(TerminalJobWakeDispatch.Ready, wakeDispatch(task))
         state.selectConversation("selected")
         state.finishCompaction("compact")
 
-        assertEquals(TerminalJobWakeOutcome.Submitted, attempt.awaitOutcome())
         assertEquals("selected", state.conversationPaneState.selectedConversationId)
+        assertTrue(starts.isEmpty())
+        assertTrue(messages("original").none { it.id == task.messageId() })
+        assertEquals(TerminalJobWakeOutcome.Submitted, state.submit(task).awaitOutcome())
         assertWakeMessage("original", task)
     }
 
@@ -455,10 +460,15 @@ class AgentAppStateTerminalJobWakeTest {
     private fun AgentAppState.submit(
         task: DetachedTask,
         onVerified: (String) -> Unit = {},
-        onQueued: () -> Unit = {},
     ): Deferred<TerminalJobWakeOutcome> = scope.async(start = CoroutineStart.UNDISPATCHED) {
         submitTerminalJobWake(TerminalJobWakeRequest(requireNotNull(task.wakeConversationKey), task.id,
-            TerminalJobWakePrompt.authorization(task)), onVerified = onVerified, onQueued = onQueued)
+            TerminalJobWakePrompt.authorization(task)), onVerified = onVerified)
+    }
+
+    private fun AgentAppState.activeRunId(conversationId: String): String? {
+        val store = AgentAppState::class.java.getDeclaredField("runStore").apply { isAccessible = true }
+            .get(this) as AgentRunStore
+        return store.activeRunId(conversationId)
     }
 
     private fun Deferred<TerminalJobWakeOutcome>.awaitOutcome(): TerminalJobWakeOutcome {

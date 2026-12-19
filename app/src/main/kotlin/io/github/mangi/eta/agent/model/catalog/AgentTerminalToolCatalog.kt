@@ -34,7 +34,7 @@ internal object AgentTerminalToolCatalog {
                         .put("action", action("start", "list", "read", "wait", "stop"))
                         .put("command", text("start 要执行的完整命令。"))
                         .put("name", text("start 时请为任务起一个简短的用户可见名称（例如“验证热重载 CI”），用于运行中的通知和任务列表；不要填写命令、日志或敏感信息。"))
-                        .put("auto_continue", bool("仅 start；默认 false，结束时只通知、不续聊。只有当前用户任务仍需根据结果继续处理时才设 true：退出（含失败）或超时后在后台续跑原会话一次，不打开界面；停止或中断不续跑。自动续跑本身不能再安排自动续跑。"))
+                        .put("auto_continue", bool("仅 start；默认 false，结束时只通知、不续聊。只有当前用户任务仍需根据结果继续处理时才设 true：退出（含失败）或超时后，若原会话空闲则在后台续跑原会话一次，不打开界面；原会话正在运行或压缩时不进入消息队列，也不自动续跑，待任务结束后可手动点通知的「继续处理」。停止或中断不续跑。自动续跑本身不能再安排自动续跑。"))
                         .put("timeout_ms", integer("start 的命令运行上限，默认 600000 毫秒；0 表示不设超时。"))
                         .put("job_id", text("start 或 list 返回的任务 ID；read、wait、stop 使用。"))
                         .put("active_only", bool("list 是否只返回运行中的任务，默认 true。"))
