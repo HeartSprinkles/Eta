@@ -246,6 +246,9 @@ class AgentAppStateTerminalJobWakeTest {
         assertTrue(messages("original").none { it.id in setOf(a.messageId(), b.messageId()) })
 
         state.finishCompaction("compact")
+        awaitCondition("the compaction run to settle") {
+            state.activeRunId("original") == null && !state.homeState.isStreaming && !state.homeState.isCompacting
+        }
 
         assertEquals(TerminalJobWakeOutcome.Submitted, state.submit(a).awaitOutcome())
         awaitCondition("the first wake run to settle") {
@@ -365,6 +368,9 @@ class AgentAppStateTerminalJobWakeTest {
         assertEquals(TerminalJobWakeDispatch.Ready, wakeDispatch(task))
         state.selectConversation("selected")
         state.finishCompaction("compact")
+        awaitCondition("the compaction run to settle") {
+            state.activeRunId("original") == null && !state.homeState.isStreaming && !state.homeState.isCompacting
+        }
 
         assertEquals("selected", state.conversationPaneState.selectedConversationId)
         assertTrue(starts.isEmpty())
