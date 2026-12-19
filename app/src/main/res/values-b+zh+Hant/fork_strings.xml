@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_update_no_release">目前沒有可用更新</string>
+</resources>
