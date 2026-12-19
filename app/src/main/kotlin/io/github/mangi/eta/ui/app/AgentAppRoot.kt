@@ -438,7 +438,7 @@ fun AgentAppRoot(
             val outcome = agentState.submitTerminalJobWake(request, onVerified = { id ->
                 if (!offeredNavigation) {
                     offeredNavigation = true
-                    // Decide once at verification, never after queueing, loading or reaching a terminal result.
+                    // Decide once at verification, never after loading or reaching a terminal result.
                     val stayed = backStack.toList() == routeAtTap && navigationVersion == navigationAtTap &&
                         conversationPaneController.isOpen == paneAtTap &&
                         agentState.terminalWakeNavigationVersion == selectionAtTap &&
@@ -448,10 +448,7 @@ fun AgentAppRoot(
                             .filterNot { it.firstOrNull() == request.jobId }.flatten() + listOf(request.jobId, id))
                     }
                 }
-            }) {
-                Toast.makeText(context, resources.getString(R.string.execution_bg_cmd_wake_queued, request.jobId),
-                    Toast.LENGTH_SHORT).show()
-            }
+            })
             val message = when (outcome) {
                 TerminalJobWakeOutcome.Submitted -> R.string.execution_bg_cmd_wake_submitted
                 TerminalJobWakeOutcome.Duplicate -> R.string.execution_bg_cmd_wake_duplicate

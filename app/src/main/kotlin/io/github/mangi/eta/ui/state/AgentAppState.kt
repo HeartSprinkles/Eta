@@ -839,17 +839,13 @@ internal class AgentAppState(
                     }
                     recoverRuntimeRuns()
                     withContext(Dispatchers.Main) {
-                        if (runStore.activeRunId(conversationId) == null) {
-                            abortPendingConversationDelete(conversationId)
-                            releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
-                        }
+                        if (runStore.activeRunId(conversationId) == null) abortPendingConversationDelete(conversationId)
                     }
                 }
                 AgentRuntimeClient.AttachOutcome.Unavailable -> withContext(Dispatchers.Main) {
                     setConversationStreaming(runId, false)
                     runStore.remove(runId)
                     abortPendingConversationDelete(conversationId)
-                    releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
                     refreshConversationSummaries()
                 }
             }
@@ -1423,8 +1419,7 @@ internal class AgentAppState(
                 }
                 if (!state.isConversationLoaded || id == selectedConversationId || id in conversationContentPins ||
                     state.isStreaming || runStore.activeRunId(id) != null ||
-                    state.messageEdit != null || state.queuedMessages.any { it.terminalJobWake != null } ||
-                    conversationsById[id] !== state) continue
+                    state.messageEdit != null || conversationsById[id] !== state) continue
                 conversationPersistence.forgetConversation(id)
                 if (id == selectedConversationId || id in conversationContentPins ||
                     runStore.activeRunId(id) != null || conversationsById[id] !== state) continue
@@ -1844,7 +1839,6 @@ internal class AgentAppState(
     fun steerQueuedMessage(id: String) {
         if (!homeState.isConversationLoaded) return
         val target = homeState.queuedMessages.firstOrNull { it.id == id } ?: return
-        if (target.terminalJobWake != null && (homeState.isStreaming || homeState.isCompacting)) return
         if (homeState.isStreaming && !homeState.isCompacting) {
             if (target.pendingImages.isNotEmpty()) {
                 val headState = AgentMessageQueueReducer.promoteToQueueHead(homeState, id)
@@ -1886,7 +1880,7 @@ internal class AgentAppState(
     }
 
     fun recallQueuedMessage(id: String, currentDraftText: String) {
-        if (!homeState.isConversationLoaded || homeState.queuedMessages.any { it.id == id && it.terminalJobWake != null }) return
+        if (!homeState.isConversationLoaded) return
         val nextState = AgentMessageQueueReducer.recallToDraft(
             state = homeState,
             currentInputText = currentDraftText,
@@ -1897,19 +1891,19 @@ internal class AgentAppState(
 
     fun removeQueuedMessage(id: String) {
         if (!homeState.isConversationLoaded) return
-        val wake = homeState.queuedMessages.firstOrNull { it.id == id }?.terminalJobWake
         val nextState = AgentMessageQueueReducer.remove(homeState, id)
         if (nextState !== homeState) {
             updateCurrentConversation(nextState, updateTimestamp = false)
-            wake?.let { finishTerminalJobWake(it, TerminalJobWakeOutcome.Cancelled) }
         }
     }
 
-    /** Submit only the approved job metadata. Navigation is independent of the text-only dispatch. */
+    /**
+     * Submit only the approved job metadata. Navigation is independent of the text-only dispatch.
+     * Only an idle target conversation starts a run; a busy one reports Retry and is never queued.
+     */
     suspend fun submitTerminalJobWake(
         request: TerminalJobWakeRequest,
         onVerified: (String) -> Unit = {},
-        onQueued: () -> Unit = {},
     ): TerminalJobWakeOutcome = withContext(Dispatchers.Main.immediate) {
         val verification = try {
             withTimeoutOrNull(TERMINAL_WAKE_PREPARE_TIMEOUT_MS) {
@@ -1929,7 +1923,6 @@ internal class AgentAppState(
         if (!isTerminalJobWakeTarget(id)) return@withContext TerminalJobWakeOutcome.Unavailable
         onVerified(id)
         pendingTerminalJobWakes[wake.runId]?.let { pending ->
-            if (conversationsById[id]?.queuedMessages.orEmpty().any { it.terminalJobWake?.runId == wake.runId }) onQueued()
             val outcome = pending.await()
             return@withContext if (outcome == TerminalJobWakeOutcome.Submitted) TerminalJobWakeOutcome.Duplicate else outcome
         }
@@ -1952,7 +1945,7 @@ internal class AgentAppState(
                 prepared is TerminalJobWakePreparation.Finished -> prepared.outcome
                 state == null || !isTerminalJobWakeTarget(id) -> TerminalJobWakeOutcome.Unavailable
                 !state.isConversationLoaded || persistencePaused || branchingConversationId == id ||
-                    (active == null && (state.isStreaming || state.isCompacting)) -> TerminalJobWakeOutcome.Retry
+                    active != null || state.isStreaming || state.isCompacting -> TerminalJobWakeOutcome.Retry
                 else -> null
             }
             if (outcome != null) {
@@ -1960,12 +1953,7 @@ internal class AgentAppState(
                 return@withContext outcome
             }
             handedOff = true
-            if (active != null) {
-                updateConversation(id, AgentMessageQueueReducer.enqueueTerminalJobWake(checkNotNull(state), wake), updateTimestamp = false)
-                onQueued()
-            } else {
-                dispatchTerminalJobWake(wake)
-            }
+            dispatchTerminalJobWake(wake)
             pending.await()
         } finally {
             if (!handedOff) finishTerminalJobWake(wake, TerminalJobWakeOutcome.Retry)
@@ -2102,15 +2090,6 @@ internal class AgentAppState(
 
     private fun finishTerminalJobWake(wake: TerminalJobWake, outcome: TerminalJobWakeOutcome) {
         pendingTerminalJobWakes.remove(wake.runId)?.complete(outcome)
-    }
-
-    private fun releaseQueuedTerminalJobWakes(conversationId: String, outcome: TerminalJobWakeOutcome) {
-        val state = conversationsById[conversationId] ?: return
-        val wakes = state.queuedMessages.mapNotNull { it.terminalJobWake }
-        if (wakes.isEmpty()) return
-        updateConversation(conversationId, state.copy(queuedMessages = state.queuedMessages.filter { it.terminalJobWake == null }),
-            updateTimestamp = false)
-        wakes.forEach { finishTerminalJobWake(it, outcome) }
     }
 
     private fun submitOrQueueCurrentMessage(
@@ -2283,11 +2262,6 @@ internal class AgentAppState(
         item: QueuedMessageUi,
     ) {
         val targetConversationId = conversationId ?: return
-        item.terminalJobWake?.let { wake ->
-            if (wake.conversationId == targetConversationId) dispatchTerminalJobWake(wake)
-            else finishTerminalJobWake(wake, TerminalJobWakeOutcome.Unavailable)
-            return
-        }
         if (targetConversationId in pendingConversationDeletes) return
         val state = conversationsById[targetConversationId] ?: return
         if (state.isStreaming || state.isCompacting) return
@@ -3190,25 +3164,19 @@ internal class AgentAppState(
                     deleteSettledConversation(conversationId)
                 } else {
                     abortPendingConversationDelete(conversationId)
-                    releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
                 }
                 return@launch
             }
-            if (!resultSaved || !resumeQueue) {
-                releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
-                return@launch
-            }
-            if (runStore.activeRunId(conversationId) != null) return@launch
+            if (!resultSaved || !resumeQueue || runStore.activeRunId(conversationId) != null) return@launch
             if (acknowledgeRuntimeResult && result.operation == AgentRuntimeWire.OP_CHAT &&
                 result.ok && result.content.isNotBlank()
             ) {
                 maybeGenerateConversationTitle(conversationId, result.content)
             }
-            val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
-                (!result.ok && isStoppedResultError(result.error))
-            if (stoppedByUser) releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
             val finishedState = conversationsById[conversationId]
             if (finishedState != null && finishedState.queuedMessages.isNotEmpty()) {
+                val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
+                    (!result.ok && isStoppedResultError(result.error))
                 val (afterPopState, nextQueued) = AgentMessageQueueReducer.pollNextToSendAfterRun(
                     state = finishedState,
                     stoppedByUser = stoppedByUser,
@@ -3216,10 +3184,6 @@ internal class AgentAppState(
                 updateConversation(conversationId, afterPopState, updateTimestamp = false)
                 if (nextQueued != null) {
                     dispatchQueuedMessage(conversationId, nextQueued)
-                    // A blocked ordinary queue item (e.g. file tools disabled) cannot drive another settlement.
-                    if (runStore.activeRunId(conversationId) == null) {
-                        releaseQueuedTerminalJobWakes(conversationId, TerminalJobWakeOutcome.Retry)
-                    }
                 }
             }
         }

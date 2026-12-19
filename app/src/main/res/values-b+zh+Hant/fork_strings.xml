@@ -6,7 +6,6 @@
     <string name="ui_update_no_release">目前沒有可用更新</string>
     <string name="ui_about_view_independent_release">查看正式版（獨立安裝）</string>
     <string name="execution_bg_cmd_wake_prompt">背景工作已結束（job_id=%1$s，status=%2$s%3$s）。\n請繼續原本的工作；如需查看輸出，請用 terminal_job 的 read 操作讀取此工作 ID。</string>
-    <string name="execution_bg_cmd_wake_queued">%1$s：已在原對話中排隊。</string>
     <string name="execution_bg_cmd_wake_submitted">%1$s：已提交至原對話。</string>
     <string name="execution_bg_cmd_wake_duplicate">%1$s：已提交過。</string>
     <string name="execution_bg_cmd_wake_unavailable">%1$s：工作或原對話已無法使用。</string>
