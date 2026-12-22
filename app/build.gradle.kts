@@ -8,6 +8,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Fork-owned configuration overlay; upstream defaults remain untouched.
+apply(from = rootProject.file("gradle/fork-debug.gradle"))
+
 val localProperties = Properties().apply {
     providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
         .asText
