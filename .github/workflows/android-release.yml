@@ -94,6 +94,7 @@ jobs:
 
       - name: 验证并整理 APK
         id: apk
+        shell: bash
         run: |
           # 文件名由 Gradle 按 versionName 生成，例如 Eta-vX.Y.Z.apk、Eta-vX.Y.Z-debug+<sha>.apk
           shopt -s nullglob
@@ -116,6 +117,10 @@ jobs:
           fi
 
           "$apksigner_path" verify "${release_apks[0]}"
+
+          # 校验即将上传的同一个签名 APK；正式包名不得从 Gradle 元数据推导。
+          python3 scripts/fork/verify_apk.py io.github.mangi.etafork release \
+            --apk "${release_apks[0]}"
 
           # 发版标签必须与 versionName 一致，避免标签与安装包版本错位
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then

@@ -263,3 +263,12 @@ Provider 按请求前缀复用缓存，前缀任一字节变化都会让其后�
 Eta 尚未成为默认助理且自动设置关闭时，按既定策略直接回到系统默认助理，不创建平行 Activity 会话。自动设置开启时，失败触发只在后台修复当前选择，当前长按仍立即回退；后续触发使用修复后的主路径。HyperOS 后续只需把厂商按键事件接到同一目标分发边界，不需要修改文本会话和 Runtime。
 
 配置界面按消费边界保存开关：Agent 与本地工具写入 App 私有配置，Hook 能力写入 LSPosed 侧 RemotePreferences。Hook 回调和延迟任务执行前都会读取对应开关，所以后续触发按当前配置执行。
+
+## Fork 构建与维护
+
+- **安装身份**：`gradle/fork-debug.gradle` 在 `finalizeDsl` 中覆盖上游 `defaultConfig`。Release 为 `io.github.mangi.etafork`，Debug 默认 `io.github.mangi.etafork.debug`；`-Peta.applicationIdSuffix=` 的显式空后缀只用于 CI 的正式包名 Debug 夹具。namespace 与实现类名保持 `io.github.mangi.eta.*`。改包名是独立安装，不自动继承旧包数据、权限或 LSPosed 启用状态。
+- **版本**：`versionName` 由上游版本（当前 `4.0.2`）加 `+mod.<revision>` 派生（当前 `4.0.2+mod.5`），`versionCode=2026122201` 独立递增。
+- **更新检查**：Debug 打开 fork Releases 页面，Release 的应用内检查读取 fork 最新公开 Release（地址由 `.github/fork-maintenance.json` 的 origin 派生）。HTTP 404 表示没有可用更新。版本比较按 SemVer 2.0 处理预发布和正式版；除 `+mod.<revision>` 外忽略构建元数据，双方都有合法 mod 序号时再比较该序号（`AppUpdateVersion.kt`）。
+- **API 102 小爱识屏热重载**：见前文热重载段。仅已成功安装识屏 Hook 的 `com.miui.voiceassist` 进程按 `onHotReloading` 白名单原子接管，不放开 system_server / SystemUI。
+- **工具链**：`scripts/fork/git_sync.py` 提供分支快进、rebase、候选验证、精确 lease 与备份；`scripts/fork/verify_apk.py` 校验实际 APK 的包名、组件、authority 与签名权限；`scripts/fork/install-hooks.sh` 安装本地 pre-commit / pre-push 护栏。工作流为 `fork-check.yml`、`fork-validation.yml`、`fork-sync.yml`，发版校验见 `android-release.yml`。维护流程见 `.github/UPSTREAM_SYNC.md`，保留功能见 `.github/FORK_FEATURES.md`。
+- **上游同步**：`upstream-tracking` 只快进，`custom-main` 是线性 patch stack；自动同步只在候选分支通过维护安全、`standard` / `isolated` 检查后，用精确旧 SHA 的 force-with-lease 提升。没有通过的工作流不得提升。
