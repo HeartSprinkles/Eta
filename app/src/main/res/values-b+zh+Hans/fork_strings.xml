@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_update_no_release">暂无可用更新</string>
+    <string name="ui_about_view_independent_release">查看正式版（独立安装）</string>
+</resources>
