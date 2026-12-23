@@ -2,6 +2,8 @@ package io.github.mangi.eta
 
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedInterface.HookHandle
+import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
+import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
@@ -23,8 +25,9 @@ class ModuleMain : XposedModule() {
 
     private val logger = ModuleLogger(this)
     private var currentProcessName: String? = null
-    // 当前未启用热重载；保留句柄用于未来显式 unhook/replace，而不是维持 Hook 生效。
-    private val hookHandles = mutableListOf<HookHandle>()
+    // 仅记录已安装的小爱识屏 Hook；其他进程不参与热重载。
+    @Volatile
+    private var screenSearchHandle: HookHandle? = null
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         currentProcessName = param.processName
@@ -32,6 +35,29 @@ class ModuleMain : XposedModule() {
             detach()
             return
         }
+        attachPreferences()
+        logger.debug {
+            "模块已加载 process=${param.processName}, framework=$frameworkName($frameworkVersionCode), api=$apiVersion"
+        }
+    }
+
+    override fun onHotReloading(param: HotReloadingParam): Boolean {
+        // 该 Hook 不注册宿主监听器，也没有自有线程；其他功能未经卸载审计，不允许热重载。
+        return isCurrentPackageProcess(ModuleConfig.XIAOAI_PACKAGE) && screenSearchHandle != null
+    }
+
+    override fun onHotReloaded(param: HotReloadedParam) {
+        check(!param.isSystemServer && isPackageProcess(param.processName, ModuleConfig.XIAOAI_PACKAGE)) {
+            "Unexpected hot reload process: ${param.processName}"
+        }
+        currentProcessName = param.processName
+        attachPreferences()
+        // 框架不重放包加载回调；直接接管同一方法上的旧 Hook，不留 unhook 空窗。
+        screenSearchHandle = HyperOsScreenSearchHooks.replaceForReload(logger, param.oldHookHandles)
+        logger.info("小爱识屏 Hook 已热重载: ${param.processName}")
+    }
+
+    private fun attachPreferences() {
         // 缓存框架提供的只读 remote preferences，供所有 hook 拦截回调即时读取。
         // getRemotePreferences 是 XposedInterface 的方法，XposedModule 继承自其 Wrapper 可直接调用。
         // 调用失败时保留历史默认行为，但必须留下可诊断日志，不能伪装成配置同步正常。
@@ -42,9 +68,6 @@ class ModuleMain : XposedModule() {
             null
         }
         Prefs.attachRemote(remotePreferences)
-        logger.debug {
-            "模块已加载 process=${param.processName}, framework=$frameworkName($frameworkVersionCode), api=$apiVersion"
-        }
     }
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
@@ -97,14 +120,15 @@ class ModuleMain : XposedModule() {
 
             ModuleConfig.XIAOAI_PACKAGE -> {
                 if (isCurrentPackageProcess(ModuleConfig.XIAOAI_PACKAGE)) {
-                    recordInstallation(HyperOsScreenSearchHooks.install(this, logger, param.classLoader))
+                    val installation = HyperOsScreenSearchHooks.install(this, logger, param.classLoader)
+                    screenSearchHandle = installation.handles.singleOrNull()
+                    recordInstallation(installation)
                 }
             }
         }
     }
 
     private fun recordInstallation(installation: HookInstallation) {
-        hookHandles += installation.handles
         logger.scoped(installation.report.group).info(installation.report.summary())
     }
 
