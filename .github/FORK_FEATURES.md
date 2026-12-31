@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 正式 / Debug 安装身份均独立于上游，可共存安装 | `core/ForkPackageIdentity.kt`、`gradle/fork-debug.gradle`；清单权限、authority 与安装包标识同步；自身画布路由与 ColorOS 后台设置使用实际包名 | `ForkComponentIdentityTest`、`AssistantBindingTest`、`CanvasRoutingPolicyTest`、`EntrySurfaceGuardTest`；实际 Debug / Release APK 权限、authority、组件类名验证 |
 | 应用更新检查跟随 fork 的公开 Release，并按 SemVer 比较 `+mod.<revision>` | `data/update/AppUpdateChecker.kt`、`data/update/AppUpdateVersion.kt`、`ui/screens/settings/SettingsScreen.kt` | `AppUpdateCheckerTest`：构建类型路由、配置地址、响应与 `+mod` 版本比较 |
-| API 102 小爱识屏热重载：仅已成功安装识屏 Hook 的 `com.miui.voiceassist` 进程可按 `onHotReloading` 白名单原子接管；支持热重载的模块升级后无需先重启目标进程 | `ModuleMain.kt`、`hook/hyperos/HyperOsScreenSearchHooks.kt`；`module.prop` 设置 `autoHotReload=true` | Fork Check 的 Android standard / isolated 编译与测试；`docs/TECHNICAL.md` 的 API 102 热重载段给出真机验证步骤 |
+| API 102 小爱识屏热重载：仅已成功安装识屏 Hook 的 `com.miui.voiceassist` 进程可按 `onHotReloading` 白名单原子接管；支持热重载的模块升级后无需先重启目标进程 | `ModuleMain.kt`、`hook/hyperos/HyperOsScreenSearchHooks.kt`；`module.prop` 设置 `autoHotReload=true` | Fork Check 的 Android standard / isolated 编译与测试；`docs/FORK_HOT_RELOAD.md`给出真机验证步骤 |
 | Fork 维护工具链：分支同步、APK 身份验证与本地护栏 | `.github/workflows/fork-*.yml`、`scripts/fork/git_sync.py`、`scripts/fork/verify_apk.py`、`scripts/fork/install-hooks.sh`、`scripts/fork/hooks/` | `scripts/fork/tests/test_git_sync.py`、`scripts/fork/tests/test_apk_identity.py` |
 
 Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；对应测试在 `app/src/test/kotlin/io/github/mangi/eta/`。
@@ -19,7 +19,7 @@ Kotlin 文件路径以 `app/src/main/kotlin/io/github/mangi/eta/` 为前缀；�
 - CI 的 `standard` 变体使用空后缀验证正式安装身份的 Debug 单测 / Lint / APK，并校验真正的无签名 Release APK；`isolated` 不传属性验证默认 Debug，并检查显式 `.debug` 兼容性。候选验证不读取签名 Secrets。
 - Kotlin namespace 和实现类保持 `io.github.mangi.eta.*`。正式助理组件为 `io.github.mangi.etafork/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService`，Debug 为 `io.github.mangi.etafork.debug/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService`，两者均不能使用相对 `.agent...`。
 - 改包名会创建独立应用，不自动继承旧包的数据、权限、默认助理或 LSPosed 启用状态。请先用应用已有备份 / 导出能力保留所需数据，再在新安装中导入和重新授权。
-- fork 应用主版本号跟随上游 `defaultConfig` 的默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现（当前 `4.0.2+mod.5`）；`versionCode` 保持独立日期递增（当前 `2026122201`），只增不减。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.0.2+mod.5.apk`。
+- fork 应用主版本号跟随上游 `defaultConfig` 的默认 `versionName`，fork 修改以 `+mod.<revision>` 构建元数据体现（当前 `4.0.5+mod.5`）；`versionCode` 保持独立日期递增（当前 `2026122201`），只增不减。保留 Debug 的 `-debug`、`Eta Build` 非标签构建的 `+<短提交 SHA>` 和 `Eta-v<versionName>.apk` 文件名约定；标签构建的 Release 文件名为 `Eta-v4.0.5+mod.5.apk`。
 
 ## 更新检查与签名发布
 
