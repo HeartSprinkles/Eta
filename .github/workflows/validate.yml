@@ -1,0 +1,94 @@
+name: Validate custom source recipe
+on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  recipe:
+    name: Recipe and APK verifier tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+      - name: Fetch pinned upstream and verify patch application
+        run: python3 scripts/assemble.py
+      - name: Bundle complete corresponding source and recipe
+        run: python3 scripts/source_bundle.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: corresponding-source-${{ github.run_id }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+  android:
+    name: Android (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [standard, isolated]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Assemble pinned upstream with our customizations
+        run: python3 scripts/assemble.py
+      - uses: ./.github/actions/setup-build
+      - name: Lint, unit tests and APK builds
+        working-directory: build/source
+        env:
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          tasks=(:app:lintDebug :app:testDebugUnitTest :app:assembleDebug)
+          if [[ "$VARIANT" == standard ]]; then
+            args+=("-Peta.applicationIdSuffix=")
+            tasks+=(:app:assembleRelease)
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache --continue "${args[@]}" "${tasks[@]}"
+      - name: Verify actual APK package and component identities
+        working-directory: build/source
+        env:
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$VARIANT" == standard ]]; then
+            python3 ../../scripts/verify_apk.py io.github.mangi.etafork
+            python3 ../../scripts/verify_apk.py io.github.mangi.etafork release
+          else
+            python3 ../../scripts/verify_apk.py io.github.mangi.etafork.debug
+            bash ./gradlew --no-daemon --no-configuration-cache -Peta.applicationIdSuffix=.debug :app:processDebugManifest
+            grep -F 'package="io.github.mangi.etafork.debug"' app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml
+          fi
+      - name: Upload isolated Debug APK
+        if: matrix.variant == 'isolated' && success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: eta-isolated-debug-${{ github.run_id }}
+          path: build/source/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: reports-${{ matrix.variant }}-${{ github.run_id }}
+          path: |
+            build/source/eta-provenance.json
+            build/source/app/build/reports/
+            build/source/app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

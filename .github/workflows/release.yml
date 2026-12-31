@@ -1,0 +1,99 @@
+name: Build signed Eta release draft
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
+    with:
+      revision: ${{ github.sha }}
+  sign:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a tag on the maintained main branch
+        shell: bash
+        run: git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+      - run: python3 scripts/assemble.py
+      - run: python3 scripts/source_bundle.py
+      - uses: ./.github/actions/setup-build
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ETA_RELEASE_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/eta-release.jks"
+      - name: Build signed Debug and Release APKs
+        working-directory: build/source
+        env:
+          ETA_RELEASE_STORE_FILE: ${{ runner.temp }}/eta-release.jks
+          ETA_RELEASE_STORE_PASSWORD: ${{ secrets.ETA_RELEASE_STORE_PASSWORD }}
+          ETA_RELEASE_KEY_ALIAS: ${{ secrets.ETA_RELEASE_KEY_ALIAS }}
+          ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ETA_RELEASE_STORE_PASSWORD"
+          test -n "$ETA_RELEASE_KEY_ALIAS"
+          test -n "$ETA_RELEASE_KEY_PASSWORD"
+          bash ./gradlew --no-daemon --no-configuration-cache :app:assembleDebug :app:assembleRelease
+      - name: Verify signed packages and version tag
+        working-directory: build/source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ../../scripts/verify_apk.py io.github.mangi.etafork.debug
+          python3 ../../scripts/verify_apk.py io.github.mangi.etafork release
+          version=$(jq -r '.elements[0].versionName' app/build/outputs/apk/release/output-metadata.json)
+          test "$GITHUB_REF_NAME" = "v$version"
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          for apk in app/build/outputs/apk/{debug,release}/*.apk; do
+            "$apksigner" verify "$apk"
+            cp "$apk" ../../dist/
+          done
+          cp eta-provenance.json ../../dist/
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum *.apk *.tar.gz eta-provenance.json > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: signed-release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/eta-release.jks"
+  draft:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: signed-release
+          path: dist
+      - name: Create draft with APKs and complete corresponding source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
